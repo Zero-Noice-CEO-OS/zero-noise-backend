@@ -1,0 +1,310 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id                      String                   @id @default(uuid()) @db.Uuid
+  name                    String
+  email                   String                   @unique
+  password                String
+  timezone                String                   @default("UTC")
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  aiUsageLogs             AIUsageLog[]
+  activities              Activity[]
+  auditLogs               AuditLog[]
+  dailyLogs               DailyLog[]
+  deepWorkSessions        DeepWorkSession[]
+  goals                   Goal[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  refreshTokens           RefreshToken[]
+  reviews                 Review[]
+  skills                  Skill[]
+  skillEntries            SkillEntry[]
+  userPreference          UserPreference?
+
+  @@index([email])
+}
+
+model UserPreference {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @unique @db.Uuid
+  theme               String   @default("light")
+  dayStart            String   @default("09:00")
+  dayEnd              String   @default("17:00")
+  reminderEnabled     Boolean  @default(true)
+  notificationEnabled Boolean  @default(true)
+  aiEnabled           Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  token     String   @unique
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+}
+
+model DailyLog {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @db.Uuid
+  date               DateTime @db.Date
+  energy             Int      @default(5)
+  topPriorities      Json     @default("[]")
+  mainSkill          String?
+  risks              String?
+  wins               String?
+  misses             String?
+  lessons            String?
+  tomorrowPriorities String?
+  ceoScore           Int?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId, date])
+}
+
+model Activity {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @db.Uuid
+  goalId          String?          @db.Uuid
+  title           String
+  category        ActivityCategory
+  durationMinutes Int              @default(0)
+  valueScore      Int              @default(0)
+  startedAt       DateTime?
+  endedAt         DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  goal            Goal?            @relation(fields: [goalId], references: [id])
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, category])
+}
+
+model DeepWorkSession {
+  id                     String         @id @default(uuid()) @db.Uuid
+  userId                 String         @db.Uuid
+  goalId                 String?        @db.Uuid
+  startTime              DateTime
+  endTime                DateTime?
+  plannedDurationMinutes Int            @default(0)
+  durationMinutes        Int            @default(0)
+  interruptions          Int            @default(0)
+  pauseCount             Int            @default(0)
+  pausedDurationMinutes  Int            @default(0)
+  lastPausedAt           DateTime?
+  output                 String?
+  deepWorkScore          Int?
+  status                 DeepWorkStatus @default(ACTIVE)
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  goal                   Goal?          @relation(fields: [goalId], references: [id])
+  user                   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startTime])
+}
+
+model Skill {
+  id            String       @id @default(uuid()) @db.Uuid
+  userId        String       @db.Uuid
+  name          String
+  baselineScore Float        @default(1.0)
+  currentScore  Float        @default(1.0)
+  archived      Boolean      @default(false)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skillEntries  SkillEntry[]
+
+  @@unique([userId, name])
+  @@index([userId, name])
+}
+
+model SkillEntry {
+  id          String   @id @default(uuid()) @db.Uuid
+  skillId     String   @db.Uuid
+  userId      String   @db.Uuid
+  date        DateTime @db.Date
+  speed       Int
+  quality     Int
+  consistency Int
+  depth       Int
+  retention   Int
+  application Int
+  confidence  Int
+  notes       String?
+  createdAt   DateTime @default(now())
+  skill       Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Goal {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String            @db.Uuid
+  level            GoalLevel
+  title            String
+  metric           String
+  baseline         Float             @default(0)
+  target           Float
+  currentValue     Float             @default(0)
+  progress         Float             @default(0)
+  deadline         DateTime
+  nextAction       String?
+  status           GoalStatus        @default(Active)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  activities       Activity[]
+  deepWorkSessions DeepWorkSession[]
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([userId, level])
+}
+
+model Review {
+  id              String     @id @default(uuid()) @db.Uuid
+  userId          String     @db.Uuid
+  type            ReviewType
+  date            DateTime   @db.Date
+  summary         String
+  recommendations Json       @default("[]")
+  createdAt       DateTime   @default(now())
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model Notification {
+  id        String             @id @default(uuid()) @db.Uuid
+  userId    String             @db.Uuid
+  type      NotificationType
+  title     String
+  message   String
+  status    NotificationStatus @default(UNREAD)
+  readAt    DateTime?
+  createdAt DateTime           @default(now())
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model NotificationPreference {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid
+  morningReminder  Boolean  @default(true)
+  eveningReminder  Boolean  @default(true)
+  weeklyReminder   Boolean  @default(true)
+  monthlyReminder  Boolean  @default(true)
+  goalReminder     Boolean  @default(true)
+  deepWorkReminder Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AIUsageLog {
+  id             String        @id @default(uuid()) @db.Uuid
+  userId         String        @db.Uuid
+  requestType    AIRequestType
+  promptTokens   Int           @default(0)
+  responseTokens Int           @default(0)
+  success        Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id         String      @id @default(uuid()) @db.Uuid
+  userId     String?     @db.Uuid
+  action     AuditAction
+  resource   String
+  resourceId String?
+  metadata   Json        @default("{}")
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime    @default(now())
+  user       User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum ActivityCategory {
+  Build
+  Sell
+  Lead
+  Learn
+  Maintain
+  Waste
+}
+
+enum GoalLevel {
+  Daily
+  Weekly
+  Monthly
+  Quarterly
+  Annual
+  Vision12Year
+}
+
+enum GoalStatus {
+  Active
+  Completed
+  Archived
+}
+
+enum ReviewType {
+  Daily
+  Weekly
+  Monthly
+}
+
+enum DeepWorkStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum NotificationType {
+  REMINDER
+  NUDGE
+  SUMMARY
+  ALERT
+}
+
+enum NotificationStatus {
+  UNREAD
+  READ
+}
+
+enum AIRequestType {
+  MORNING_COACH
+  REVIEW_COACH
+  STRATEGIC_COACH
+  CHAT
+}
+
+enum AuditAction {
+  LOGIN
+  LOGOUT
+  CREATE
+  UPDATE
+  DELETE
+  AI_REQUEST
+  PROFILE_UPDATE
+}

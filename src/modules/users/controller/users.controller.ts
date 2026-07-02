@@ -1,0 +1,60 @@
+import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { UsersService } from '../service/users.service';
+import { UpdateProfileDto } from '../dto/update-profile.dto';
+import { UpdateUserPreferenceDto } from '../dto/update-user-preference.dto';
+
+@ApiTags('Users')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('users')
+export class UsersController {
+  constructor(private readonly usersService: UsersService) {}
+
+  @Get('me')
+  @ApiOperation({ summary: 'Get current user profile' })
+  @ApiResponse({ status: 200, description: 'Profile retrieved successfully.' })
+  async getProfile(@CurrentUser('id') userId: string) {
+    return this.usersService.findOne(userId);
+  }
+
+  @Patch('me')
+  @ApiOperation({ summary: 'Update user profile' })
+  @ApiResponse({ status: 200, description: 'Profile updated successfully.' })
+  async updateProfile(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    return this.usersService.updateProfile(userId, dto);
+  }
+
+  @Get('preferences')
+  @ApiOperation({ summary: 'Get user preferences' })
+  @ApiResponse({
+    status: 200,
+    description: 'Preferences retrieved successfully.',
+  })
+  async getPreferences(@CurrentUser('id') userId: string) {
+    return this.usersService.getPreferences(userId);
+  }
+
+  @Patch('preferences')
+  @ApiOperation({ summary: 'Update user preferences' })
+  @ApiResponse({
+    status: 200,
+    description: 'Preferences updated successfully.',
+  })
+  async updatePreferences(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateUserPreferenceDto,
+  ) {
+    return this.usersService.updatePreferences(userId, dto);
+  }
+}

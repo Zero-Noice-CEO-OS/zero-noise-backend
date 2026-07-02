@@ -1,0 +1,35 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: zero-noise-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: zero_noise_ceo_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: zero-noise-backend
+    ports:
+      - "4000:4000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/zero_noise_ceo_db?schema=public
+      - JWT_ACCESS_SECRET=super-secret-access-key-change-in-production
+      - JWT_REFRESH_SECRET=super-secret-refresh-key-change-in-production
+      - GEMINI_API_KEY=
+      - PORT=4000
+      - NODE_ENV=development
+      - FRONTEND_URL=http://localhost:3000
+    depends_on:
+      - postgres
+
+volumes:
+  postgres_data:
