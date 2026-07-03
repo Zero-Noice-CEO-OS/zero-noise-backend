@@ -22,4 +22,10 @@ export class SignupDto {
   @IsNotEmpty()
   @IsString()
   timezone!: string;
+
+  @ApiProperty({ example: 'Founder' })
+  @IsString()
+  role?: string;
 }
+
+

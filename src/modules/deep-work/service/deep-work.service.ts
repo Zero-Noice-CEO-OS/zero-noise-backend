@@ -30,6 +30,16 @@ export class DeepWorkService {
     private ceoScoreCalculator: CeoScoreCalculator,
   ) {}
 
+  private mapSession(session: any) {
+    if (!session) return null;
+    return {
+      ...session,
+      startedAt: session.startTime,
+      endedAt: session.endTime,
+      actualDurationMinutes: session.durationMinutes,
+    };
+  }
+
   private async validateGoal(userId: string, goalId?: string) {
     if (!goalId) return;
     const goal = await this.prisma.goal.findUnique({
@@ -76,7 +86,7 @@ export class DeepWorkService {
     this.logger.log(
       `Deep Work Session started: ${session.id} for user ${userId}`,
     );
-    return session;
+    return this.mapSession(session);
   }
 
   async pause(userId: string, id: string, dto: PauseDeepWorkSessionDto) {
@@ -109,7 +119,7 @@ export class DeepWorkService {
     this.logger.log(
       `Deep Work Session paused: ${id}. Reason: ${dto.reason || 'None'}`,
     );
-    return updated;
+    return this.mapSession(updated);
   }
 
   async resume(userId: string, id: string) {
@@ -147,7 +157,7 @@ export class DeepWorkService {
     });
 
     this.logger.log(`Deep Work Session resumed: ${id}`);
-    return updated;
+    return this.mapSession(updated);
   }
 
   async complete(userId: string, id: string, dto: CompleteDeepWorkSessionDto) {
@@ -211,13 +221,34 @@ export class DeepWorkService {
 
     this.logger.log(`Deep Work Session completed: ${id}. Score: ${score}`);
 
+    if (session.goalId) {
+      const goal = await this.prisma.goal.findUnique({
+        where: { id: session.goalId },
+      });
+      if (goal) {
+        const additionalHours = durationMinutes / 60;
+        const newCurrentValue = Number(goal.currentValue || 0) + additionalHours;
+        const targetValue = Number(goal.target || 1);
+        const newProgress = Math.min(100, Math.round((newCurrentValue / targetValue) * 100));
+
+        await this.prisma.goal.update({
+          where: { id: session.goalId },
+          data: {
+            currentValue: newCurrentValue,
+            progress: newProgress,
+          },
+        });
+        this.logger.log(`Goal ${session.goalId} updated silently: currentValue=${newCurrentValue}, progress=${newProgress}%`);
+      }
+    }
+
     // Recalculate daily score
     await this.ceoScoreCalculator.recalculateDailyScore(
       userId,
       session.startTime,
     );
 
-    return completed;
+    return this.mapSession(completed);
   }
 
   async update(userId: string, id: string, dto: UpdateDeepWorkSessionDto) {
@@ -270,7 +301,25 @@ export class DeepWorkService {
     });
 
     this.logger.log(`Deep Work Session updated: ${id}`);
-    return updated;
+    return this.mapSession(updated);
+  }
+
+  async getActive(userId: string) {
+    const session = await this.prisma.deepWorkSession.findFirst({
+      where: {
+        userId,
+        status: { in: [DeepWorkStatus.ACTIVE, DeepWorkStatus.PAUSED] },
+      },
+      include: {
+        goal: true,
+      },
+    });
+
+    if (!session) {
+      return { active: false, session: null };
+    }
+
+    return { active: true, session: this.mapSession(session) };
   }
 
   async findOne(userId: string, id: string) {
@@ -289,7 +338,7 @@ export class DeepWorkService {
       throw new ForbiddenException('Access denied');
     }
 
-    return session;
+    return this.mapSession(session);
   }
 
   async findAll(userId: string, query: GetDeepWorkQueryDto) {
@@ -326,7 +375,8 @@ export class DeepWorkService {
       this.prisma.deepWorkSession.count({ where }),
     ]);
 
-    return createPaginatedResponse(data, total, page, limit);
+    const mappedData = data.map((s) => this.mapSession(s));
+    return createPaginatedResponse(mappedData, total, page, limit);
   }
 
   async getSummary(userId: string, query: DeepWorkSummaryQueryDto) {

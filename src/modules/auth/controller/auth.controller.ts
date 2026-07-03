@@ -1,11 +1,14 @@
 import {
   Body,
+  Get,
   Controller,
   HttpCode,
   HttpStatus,
   Post,
   Req,
   Res,
+  BadRequestException,
+  Param,
 } from '@nestjs/common';
 import * as express from 'express';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -16,6 +19,8 @@ import { RefreshTokenDto } from '../dto/refresh-token.dto';
 import { Public } from '../decorators/public.decorator';
 import { AUTH_CONSTANTS } from '../constants';
 import { ConfigService } from '@nestjs/config';
+import { SendOtpDto, VerifyOtpDto, ResetPasswordDto } from '../dto/forgot-password.dto';
+import { EmailNotificationService } from '../../notifications/service/email-notification.service';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -24,6 +29,7 @@ export class AuthController {
 
   constructor(
     private readonly authService: AuthService,
+    private readonly emailService: EmailNotificationService,
     configService: ConfigService,
   ) {
     this.isProduction = configService.get<string>('NODE_ENV') === 'production';
@@ -44,9 +50,12 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'User logged in successfully.' })
   async login(
     @Body() dto: LoginDto,
+    @Req() request: express.Request,
     @Res({ passthrough: true }) response: express.Response,
   ) {
-    const result = await this.authService.login(dto);
+    const ip = request.ip || request.headers['x-forwarded-for']?.toString() || 'Unknown IP';
+    const ua = request.headers['user-agent'] || 'Unknown Browser';
+    const result = await this.authService.login(dto, `${ua} (IP: ${ip})`);
 
     response.cookie(
       AUTH_CONSTANTS.REFRESH_TOKEN_COOKIE_KEY,
@@ -79,6 +88,10 @@ export class AuthController {
     const cookies = request.cookies as Record<string, string> | undefined;
     const token =
       cookies?.[AUTH_CONSTANTS.REFRESH_TOKEN_COOKIE_KEY] || dto.refreshToken;
+
+    if (!token) {
+      throw new BadRequestException('Refresh token is required');
+    }
 
     const result = await this.authService.refresh(token);
 
@@ -125,5 +138,80 @@ export class AuthController {
     });
 
     return { message: 'Logged out successfully' };
+  }
+
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send reset password OTP email' })
+  async forgotPassword(@Body() dto: SendOtpDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Public()
+  @Post('verify-otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify reset password OTP code' })
+  async verifyOtp(@Body() dto: VerifyOtpDto) {
+    const verified = await this.authService.verifyOtpCode(dto.email, dto.code, 'RESET_PASSWORD');
+    return { verified };
+  }
+
+  @Public()
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reset password using verified OTP code' })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.email, dto.code, dto.password);
+  }
+
+  @Public()
+  @Post('contact')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send a contact support inquiry' })
+  async sendContactInquiry(
+    @Body() dto: { name: string; email: string; subject: string; message: string },
+  ) {
+    const html = `
+      <h2>New Support Inquiry Received</h2>
+      <p><strong>From:</strong> ${dto.name} (${dto.email})</p>
+      <p><strong>Subject:</strong> ${dto.subject}</p>
+      <p><strong>Message:</strong></p>
+      <p style="white-space: pre-wrap; background: #F1F5F9; padding: 16px; border-radius: 8px;">${dto.message}</p>
+    `;
+    const success = await this.authService.sendRawEmail(
+      'reddytejamaheswar@gmail.com',
+      'Teja Reddy',
+      `Zero Noise Contact Form: ${dto.subject}`,
+      html,
+    );
+
+    const ticketId = Math.floor(100000 + Math.random() * 900000).toString();
+    await this.emailService.sendContactAcknowledgement(dto.email, dto.name, dto.subject, ticketId).catch(err => {
+      console.error(`Failed to send customer contact acknowledgement: ${err.message}`);
+    });
+
+    return { success };
+  }
+
+  @Public()
+  @Get('features-requests')
+  @ApiOperation({ summary: 'Get all public feature requests' })
+  async getFeatureRequests() {
+    return this.authService.getFeatureRequests();
+  }
+
+  @Public()
+  @Post('features-requests')
+  @ApiOperation({ summary: 'Submit a new feature request anonymously' })
+  async createFeatureRequest(@Body() dto: { title: string; description?: string }) {
+    return this.authService.createFeatureRequest(dto);
+  }
+
+  @Public()
+  @Post('features-requests/:id/vote')
+  @ApiOperation({ summary: 'Vote on a feature request' })
+  async voteFeatureRequest(@Param('id') id: string) {
+    return this.authService.voteFeatureRequest(id);
   }
 }

@@ -15,7 +15,7 @@ interface FallbackContext {
 @Injectable()
 export class AIFallbackService {
   generateFallback(context: unknown, requestType: string): AIResponseStructure {
-    const summary = `Diagnostic Backup Coaching [Fallback Mode Activated]. Reason: AI Provider Offline or Timed Out. Request Type: ${requestType}.`;
+    const summary = "I am currently analyzing your performance data. Focus on completing your daily priorities and tracking your deep work targets to align your executive score.";
     const strengths: string[] = [];
     const weaknesses: string[] = [];
     const recommendations: string[] = [];

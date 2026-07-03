@@ -21,6 +21,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+import { BlogModule } from './modules/blog/blog.module';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     NotificationsModule,
     AnalyticsModule,
     JobsModule,
+    BlogModule,
   ],
   providers: [
     {

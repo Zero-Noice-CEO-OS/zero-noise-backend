@@ -13,6 +13,7 @@ export const envSchema = z.object({
     .enum(['development', 'production', 'test'])
     .default('development'),
   FRONTEND_URL: z.string().url(),
+  GNEWS_API_KEY: z.string().optional().or(z.literal('')),
 });
 
 export type Env = z.infer<typeof envSchema>;

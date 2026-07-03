@@ -53,12 +53,28 @@ export class AIService {
       ...parsed,
       metadata: {
         model:
-          this.configService.get<string>('GEMINI_MODEL') || 'gemini-1.5-flash',
+          this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.1-flash-lite',
         provider: 'google',
         generatedAt: new Date().toISOString(),
         fallbackUsed,
       },
     };
+  }
+
+  private async handleFallback(err: any, context: any, requestType: AIRequestType, fallbackType: string) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    this.logger.error(`API Failure: ${errMsg}. Mapping fallback messages.`);
+    
+    let friendlySummary = "I am currently analyzing your performance metrics. Let me know if you would like to align on your morning focus priorities.";
+    if (errMsg.includes('QUOTA_EXHAUSTED')) {
+      friendlySummary = "I've reached today's AI usage limit. Please try again tomorrow.";
+    } else if (errMsg.includes('TIMEOUT')) {
+      friendlySummary = "I'm taking a little longer than usual to analyze. Please wait a moment.";
+    }
+
+    const parsed = this.fallbackService.generateFallback(context, fallbackType);
+    parsed.summary = friendlySummary;
+    return this.formatResponse(parsed, true);
   }
 
   async getMorningCoach(userId: string) {
@@ -67,27 +83,21 @@ export class AIService {
     const context = await this.contextService.getMorningContext(userId);
     const prompt = buildMorningPrompt(context);
 
-    let rawText = '';
-    let fallbackUsed = false;
-
     try {
-      rawText = await this.geminiService.callGemini(prompt);
+      let rawText: string;
+      try {
+        rawText = await this.geminiService.callGemini(prompt);
+      } catch (firstErr) {
+        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
+        rawText = await this.geminiService.callGemini(prompt);
+      }
       await this.logUsage(userId, requestType, true);
-      this.logger.log(`AI Request Completed: Morning Coach for user ${userId}`);
+      const parsed = this.parser.parse(rawText);
+      return this.formatResponse(parsed, false);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`API Failure: ${errMsg}. Invoking FallbackService.`);
-      fallbackUsed = true;
       await this.logUsage(userId, requestType, false);
-      const parsed = this.fallbackService.generateFallback(
-        context,
-        'MORNING_COACH',
-      );
-      return this.formatResponse(parsed, true);
+      return this.handleFallback(err, context, requestType, 'MORNING_COACH');
     }
-
-    const parsed = this.parser.parse(rawText);
-    return this.formatResponse(parsed, fallbackUsed);
   }
 
   async getDailyReviewCoach(userId: string) {
@@ -98,29 +108,21 @@ export class AIService {
     const context = await this.contextService.getDailyReviewContext(userId);
     const prompt = buildDailyReviewPrompt(context);
 
-    let rawText = '';
-    let fallbackUsed = false;
-
     try {
-      rawText = await this.geminiService.callGemini(prompt);
+      let rawText: string;
+      try {
+        rawText = await this.geminiService.callGemini(prompt);
+      } catch (firstErr) {
+        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
+        rawText = await this.geminiService.callGemini(prompt);
+      }
       await this.logUsage(userId, requestType, true);
-      this.logger.log(
-        `AI Request Completed: Daily Review Coach for user ${userId}`,
-      );
+      const parsed = this.parser.parse(rawText);
+      return this.formatResponse(parsed, false);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`API Failure: ${errMsg}. Invoking FallbackService.`);
-      fallbackUsed = true;
       await this.logUsage(userId, requestType, false);
-      const parsed = this.fallbackService.generateFallback(
-        context,
-        'DAILY_REVIEW_COACH',
-      );
-      return this.formatResponse(parsed, true);
+      return this.handleFallback(err, context, requestType, 'DAILY_REVIEW_COACH');
     }
-
-    const parsed = this.parser.parse(rawText);
-    return this.formatResponse(parsed, fallbackUsed);
   }
 
   async getWeeklyReviewCoach(userId: string) {
@@ -129,27 +131,21 @@ export class AIService {
     const context = await this.contextService.getWeeklyReviewContext(userId);
     const prompt = buildWeeklyReviewPrompt(context);
 
-    let rawText = '';
-    let fallbackUsed = false;
-
     try {
-      rawText = await this.geminiService.callGemini(prompt);
+      let rawText: string;
+      try {
+        rawText = await this.geminiService.callGemini(prompt);
+      } catch (firstErr) {
+        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
+        rawText = await this.geminiService.callGemini(prompt);
+      }
       await this.logUsage(userId, requestType, true);
-      this.logger.log(`AI Request Completed: Weekly Coach for user ${userId}`);
+      const parsed = this.parser.parse(rawText);
+      return this.formatResponse(parsed, false);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`API Failure: ${errMsg}. Invoking FallbackService.`);
-      fallbackUsed = true;
       await this.logUsage(userId, requestType, false);
-      const parsed = this.fallbackService.generateFallback(
-        context,
-        'WEEKLY_REVIEW_COACH',
-      );
-      return this.formatResponse(parsed, true);
+      return this.handleFallback(err, context, requestType, 'WEEKLY_REVIEW_COACH');
     }
-
-    const parsed = this.parser.parse(rawText);
-    return this.formatResponse(parsed, fallbackUsed);
   }
 
   async getMonthlyReviewCoach(userId: string) {
@@ -158,27 +154,21 @@ export class AIService {
     const context = await this.contextService.getMonthlyReviewContext(userId);
     const prompt = buildMonthlyReviewPrompt(context);
 
-    let rawText = '';
-    let fallbackUsed = false;
-
     try {
-      rawText = await this.geminiService.callGemini(prompt);
+      let rawText: string;
+      try {
+        rawText = await this.geminiService.callGemini(prompt);
+      } catch (firstErr) {
+        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
+        rawText = await this.geminiService.callGemini(prompt);
+      }
       await this.logUsage(userId, requestType, true);
-      this.logger.log(`AI Request Completed: Monthly Coach for user ${userId}`);
+      const parsed = this.parser.parse(rawText);
+      return this.formatResponse(parsed, false);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`API Failure: ${errMsg}. Invoking FallbackService.`);
-      fallbackUsed = true;
       await this.logUsage(userId, requestType, false);
-      const parsed = this.fallbackService.generateFallback(
-        context,
-        'MONTHLY_REVIEW_COACH',
-      );
-      return this.formatResponse(parsed, true);
+      return this.handleFallback(err, context, requestType, 'MONTHLY_REVIEW_COACH');
     }
-
-    const parsed = this.parser.parse(rawText);
-    return this.formatResponse(parsed, fallbackUsed);
   }
 
   async getStrategicCoach(userId: string, customQuestion?: string) {
@@ -187,54 +177,99 @@ export class AIService {
     const context = await this.contextService.getStrategicContext(userId);
     const prompt = buildStrategicPrompt(context, customQuestion);
 
-    let rawText = '';
-    let fallbackUsed = false;
-
     try {
-      rawText = await this.geminiService.callGemini(prompt);
+      const rawText = await this.geminiService.callGemini(prompt);
       await this.logUsage(userId, requestType, true);
-      this.logger.log(
-        `AI Request Completed: Strategic Coach for user ${userId}`,
-      );
+      const parsed = this.parser.parse(rawText);
+      return this.formatResponse(parsed, false);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`API Failure: ${errMsg}. Invoking FallbackService.`);
-      fallbackUsed = true;
       await this.logUsage(userId, requestType, false);
-      const parsed = this.fallbackService.generateFallback(
-        context,
-        'STRATEGIC_COACH',
-      );
-      return this.formatResponse(parsed, true);
+      return this.handleFallback(err, context, requestType, 'STRATEGIC_COACH');
     }
-
-    const parsed = this.parser.parse(rawText);
-    return this.formatResponse(parsed, fallbackUsed);
   }
 
-  async getChatCoach(userId: string, message: string, history?: string[]) {
+  async getChatCoach(userId: string, message: string, history?: string[], chatId?: string) {
     this.logger.log(`AI Request Started: Chat Coach for user ${userId}`);
     const requestType = AIRequestType.CHAT;
     const context = await this.contextService.getChatContext(userId);
-    const prompt = buildChatPrompt(context, message, history);
-
-    let rawText = '';
-    let fallbackUsed = false;
+    
+    // Maintain only the last 12 turns to prevent tokens bloat and keep latency low
+    const prunedHistory = history ? history.slice(-12) : [];
+    const prompt = buildChatPrompt(context, message, prunedHistory);
 
     try {
-      rawText = await this.geminiService.callGemini(prompt);
+      const rawText = await this.geminiService.callGemini(prompt);
       await this.logUsage(userId, requestType, true);
-      this.logger.log(`AI Request Completed: Chat Coach for user ${userId}`);
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`API Failure: ${errMsg}. Invoking FallbackService.`);
-      fallbackUsed = true;
-      await this.logUsage(userId, requestType, false);
-      const parsed = this.fallbackService.generateFallback(context, 'CHAT');
-      return this.formatResponse(parsed, true);
-    }
+      const parsed = this.parser.parse(rawText);
 
-    const parsed = this.parser.parse(rawText);
-    return this.formatResponse(parsed, fallbackUsed);
+      // Save messages in DB if chatId exists
+      if (chatId) {
+        await this.prisma.$transaction([
+          this.prisma.message.create({
+            data: { chatId, role: 'user', content: message },
+          }),
+          this.prisma.message.create({
+            data: { chatId, role: 'ai', content: parsed.summary },
+          }),
+          this.prisma.chat.update({
+            where: { id: chatId },
+            data: { updatedAt: new Date() },
+          }),
+        ]);
+      }
+
+      return this.formatResponse(parsed, false);
+    } catch (err) {
+      await this.logUsage(userId, requestType, false);
+      return this.handleFallback(err, context, requestType, 'CHAT');
+    }
+  }
+
+  async getUserChats(userId: string) {
+    return this.prisma.chat.findMany({
+      where: { userId },
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        id: true,
+        title: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async createUserChat(userId: string, title?: string) {
+    return this.prisma.chat.create({
+      data: {
+        userId,
+        title: title || 'New AI Coach Session',
+      },
+    });
+  }
+
+  async renameUserChat(userId: string, chatId: string, title: string) {
+    return this.prisma.chat.update({
+      where: { id: chatId, userId },
+      data: { title },
+    });
+  }
+
+  async deleteUserChat(userId: string, chatId: string) {
+    await this.prisma.chat.delete({
+      where: { id: chatId, userId },
+    });
+    return { success: true };
+  }
+
+  async getChatMessages(userId: string, chatId: string) {
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId, userId },
+    });
+    if (!chat) return [];
+
+    return this.prisma.message.findMany({
+      where: { chatId },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 }

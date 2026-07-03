@@ -189,11 +189,7 @@ export class ActivitiesService {
   async findAll(userId: string, query: GetActivitiesQueryDto) {
     const { skip, take, page, limit } = getPaginationOptions(query);
 
-    const where: {
-      userId: string;
-      category?: ActivityCategory;
-      startedAt?: { gte?: Date; lte?: Date };
-    } = { userId };
+    const where: any = { userId };
 
     if (query.category) {
       where.category = query.category;
@@ -207,6 +203,12 @@ export class ActivitiesService {
       if (query.to) {
         where.startedAt.lte = this.parseDateString(query.to);
       }
+    }
+
+    if (query.searchQuery) {
+      where.OR = [
+        { title: { contains: query.searchQuery, mode: 'insensitive' } },
+      ];
     }
 
     const sortBy = query.sortBy || 'startedAt';

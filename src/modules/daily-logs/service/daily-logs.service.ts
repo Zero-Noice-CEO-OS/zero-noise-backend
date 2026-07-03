@@ -171,7 +171,7 @@ export class DailyLogsService {
     });
 
     if (!log) {
-      throw new NotFoundException(`Daily log not found for date ${dateStr}`);
+      return null;
     }
 
     return log;

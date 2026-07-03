@@ -13,7 +13,10 @@ model User {
   name                    String
   email                   String                   @unique
   password                String
+  mobileNumber            String?
   timezone                String                   @default("UTC")
+  passwordVersion         Int                      @default(1)
+  role                    String                   @default("Founder")
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
   aiUsageLogs             AIUsageLog[]
@@ -29,8 +32,73 @@ model User {
   skills                  Skill[]
   skillEntries            SkillEntry[]
   userPreference          UserPreference?
+  
+  // Custom added relation fields
+  otpCodes                OtpCode[]
+  chats                   Chat[]
+  subscription            Subscription?
+  invoices                Invoice[]
 
   @@index([email])
+}
+
+model OtpCode {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  purpose   String   // 'RESET_PASSWORD' | 'CHANGE_PASSWORD' | 'CHANGE_EMAIL'
+  codeHash  String
+  targetVal String?  // Stores new email if changing email, etc.
+  attempts  Int      @default(0)
+  isVerified Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Chat {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  title     String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+}
+
+model Message {
+  id        String   @id @default(uuid()) @db.Uuid
+  chatId    String   @db.Uuid
+  role      String   // 'user' | 'ai'
+  content   String
+  createdAt DateTime @default(now())
+  chat      Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+}
+
+model Subscription {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @unique @db.Uuid
+  plan               String   // 'Starter' | 'Founder Pro' | 'Founder Elite' | 'Lifetime Founder'
+  billingCycle       String   // 'monthly' | '3-months' | 'yearly' | 'lifetime'
+  status             String   // 'active' | 'cancelled' | 'expired'
+  startedAt          DateTime @default(now())
+  expiresAt          DateTime?
+  nextRenewalAt      DateTime?
+  autoRenew          Boolean  @default(false)
+  razorpaySubId      String?  @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Invoice {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  invoiceNumber String   @unique
+  planName      String
+  amountPaid    Int      // In Paise (e.g. 49900)
+  taxAmount     Int      // In Paise
+  status        String   // 'paid' | 'failed'
+  razorpayId    String?  @unique
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model UserPreference {
@@ -307,4 +375,13 @@ enum AuditAction {
   DELETE
   AI_REQUEST
   PROFILE_UPDATE
+}
+
+model FeatureRequest {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  votes       Int      @default(0)
+  status      String   @default("Planned") // 'Planned' | 'In Progress' | 'Completed'
+  createdAt   DateTime @default(now())
 }

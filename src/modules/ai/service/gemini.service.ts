@@ -1,90 +1,120 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-
-interface GeminiResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-      }>;
-    };
-  }>;
-}
+import { GoogleGenAI } from '@google/genai';
 
 @Injectable()
 export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
-  private readonly apiKey: string;
-  private readonly model: string;
-  private readonly timeoutMs: number;
-  private readonly maxRetries: number;
+  private readonly aiClient: GoogleGenAI;
+  private readonly modelName: string;
 
-  constructor(private configService: ConfigService) {
-    this.apiKey = this.configService.get<string>('GEMINI_API_KEY') || '';
-    this.model =
-      this.configService.get<string>('GEMINI_MODEL') || 'gemini-1.5-flash';
-    this.timeoutMs = this.configService.get<number>('AI_TIMEOUT_MS') || 10000;
-    this.maxRetries = this.configService.get<number>('AI_MAX_RETRIES') || 2;
-  }
+  constructor(private readonly configService: ConfigService) {
+    const apiKey = this.configService.get<string>('GEMINI_API_KEY');
+    this.modelName = this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.1-flash-lite';
 
-  async callGemini(prompt: string): Promise<string> {
-    if (!this.apiKey) {
-      throw new Error('GEMINI_API_KEY is not defined');
+    if (!apiKey) {
+      this.logger.error('GEMINI_API_KEY environment variable is missing.');
+      throw new InternalServerErrorException(
+        'Startup Failed: GEMINI_API_KEY environment variable is not defined',
+      );
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`;
+    // Initialize Gemini client only once
+    this.aiClient = new GoogleGenAI({ apiKey });
+    this.logger.log(`Gemini Client initialized successfully using model: ${this.modelName}`);
+  }
 
-    let attempts = 0;
-    while (attempts <= this.maxRetries) {
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), this.timeoutMs);
+  private async callWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+    let timeoutId: NodeJS.Timeout;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('AI Request Timed Out')), timeoutMs);
+    });
+    return Promise.race([promise, timeoutPromise]).then((res) => {
+      clearTimeout(timeoutId);
+      return res;
+    });
+  }
 
+  /**
+   * Reusable method to generate text using the initialized Gemini client.
+   * Sends a prompt to Gemini and returns only the generated text.
+   */
+  async generateText(prompt: string): Promise<string> {
+    const maxRetries = 2;
+    let attempt = 0;
+    const timeoutMs = 18000; // 18 seconds timeout
+
+    while (attempt <= maxRetries) {
+      const startTime = Date.now();
       try {
-        this.logger.log(
-          `Calling Gemini API (Attempt ${attempts + 1}/${this.maxRetries + 1})...`,
-        );
-        const startTime = Date.now();
-
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
+        this.logger.log(`Generating text with Gemini (Attempt ${attempt + 1}/${maxRetries + 1})...`);
+        const responsePromise = this.aiClient.models.generateContent({
+          model: this.modelName,
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
           },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-            },
-          }),
-          signal: controller.signal,
         });
 
-        clearTimeout(id);
-        const latency = Date.now() - startTime;
-
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const data = (await response.json()) as GeminiResponse;
-        this.logger.log(`Gemini API success. Latency: ${latency}ms`);
-
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const response = await this.callWithTimeout(responsePromise, timeoutMs);
+        const duration = Date.now() - startTime;
+        this.logger.log(`Gemini response received in ${duration}ms`);
+        const text = response.text;
         if (!text) {
           throw new Error('Empty response from Gemini API');
         }
         return text;
-      } catch (err) {
-        clearTimeout(id);
-        attempts++;
+      } catch (err: any) {
+        attempt++;
+        const duration = Date.now() - startTime;
         const errMsg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`Gemini API error (Attempt ${attempts}): ${errMsg}`);
-        if (attempts > this.maxRetries) {
-          throw err;
+        const status = err.status || err.statusCode || err.response?.status;
+        
+        const isQuota = status === 429 || errMsg.includes('RESOURCE_EXHAUSTED') || errMsg.includes('Quota exceeded');
+        const isTimeout = errMsg.includes('Timed Out') || errMsg.includes('timeout') || status === 408;
+
+        if (isQuota) {
+          this.logger.error(`Gemini Quota Exceeded (429): ${errMsg}`);
+          throw new InternalServerErrorException('QUOTA_EXHAUSTED');
         }
-        await new Promise((res) => setTimeout(res, 1000));
+
+        if (isTimeout) {
+          this.logger.warn(`Gemini Timeout occurred: ${errMsg}`);
+          if (attempt > maxRetries) {
+            throw new InternalServerErrorException('TIMEOUT');
+          }
+        }
+
+        // Exclude invalid key, bad request, prompt errors from retries
+        const isClientError = status && status >= 400 && status < 500 && status !== 408;
+        const isInvalidKey = errMsg.includes('API_KEY') || errMsg.includes('api key') || errMsg.includes('invalid') || status === 403;
+        
+        if (isClientError || isInvalidKey) {
+          this.logger.error(`Non-retryable Gemini error (Status ${status}): ${errMsg}`);
+          throw new InternalServerErrorException(`AI Request failed: ${errMsg}`);
+        }
+
+        this.logger.warn(
+          `Gemini attempt ${attempt} failed [Time: ${duration}ms]. Reason: ${errMsg}. Retrying...`
+        );
+        
+        if (attempt > maxRetries) {
+          this.logger.error(`All ${maxRetries + 1} Gemini attempts failed. Final error: ${errMsg}`);
+          throw new InternalServerErrorException(`AI connection failed: ${errMsg}`);
+        }
+
+        // Exponential backoff delay (1s, 2s)
+        const delay = Math.pow(2, attempt) * 1000;
+        await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
-    throw new Error('Gemini API call failed after retries');
+    throw new InternalServerErrorException('AI connection failed');
+  }
+
+  /**
+   * Compatibility method to support existing calls if any modules were using callGemini.
+   */
+  async callGemini(prompt: string): Promise<string> {
+    return this.generateText(prompt);
   }
 }

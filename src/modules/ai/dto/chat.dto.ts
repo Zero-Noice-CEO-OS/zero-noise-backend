@@ -12,4 +12,9 @@ export class ChatDto {
   @IsArray()
   @IsString({ each: true })
   history?: string[];
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  chatId?: string;
 }

@@ -28,4 +28,9 @@ export class GetActivitiesQueryDto extends PaginationParamsDto {
   @IsOptional()
   @IsEnum(['asc', 'desc'])
   order?: 'asc' | 'desc' = 'desc';
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  searchQuery?: string;
 }

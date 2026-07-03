@@ -18,7 +18,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: JwtPayload) {
+  async validate(payload: any) {
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       select: {
@@ -26,11 +26,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         email: true,
         name: true,
         timezone: true,
+        passwordVersion: true,
       },
     });
 
     if (!user) {
       throw new UnauthorizedException('User not found or session expired');
+    }
+
+    if (payload.passwordVersion !== undefined && user.passwordVersion !== payload.passwordVersion) {
+      throw new UnauthorizedException('Password was changed. Session expired.');
     }
 
     return user;

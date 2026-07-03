@@ -1,0 +1,9 @@
+// Automatically generated schema patch to include FeatureRequest model
+model FeatureRequest {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  votes       Int      @default(0)
+  status      String   @default("Planned") // 'Planned' | 'In Progress' | 'Completed'
+  createdAt   DateTime @default(now())
+}

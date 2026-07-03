@@ -8,7 +8,7 @@ import {
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { UsersService } from '../service/users.service';
-import { UpdateProfileDto } from '../dto/update-profile.dto';
+import { UpdateProfileDto, ChangePasswordDto, SendEmailOtpDto, VerifyEmailOtpDto } from '../dto/update-profile.dto';
 import { UpdateUserPreferenceDto } from '../dto/update-user-preference.dto';
 
 @ApiTags('Users')
@@ -56,5 +56,41 @@ export class UsersController {
     @Body() dto: UpdateUserPreferenceDto,
   ) {
     return this.usersService.updatePreferences(userId, dto);
+  }
+
+  @Patch('change-password')
+  @ApiOperation({ summary: 'Change user password (starts OTP)' })
+  async changePassword(
+    @CurrentUser('id') userId: string,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    return this.usersService.changePasswordRequest(userId, dto);
+  }
+
+  @Patch('verify-change-password')
+  @ApiOperation({ summary: 'Verify change password OTP code' })
+  async verifyChangePassword(
+    @CurrentUser('id') userId: string,
+    @Body('code') code: string,
+  ) {
+    return this.usersService.verifyChangePasswordOtp(userId, code);
+  }
+
+  @Patch('change-email-request')
+  @ApiOperation({ summary: 'Request change email OTP' })
+  async requestChangeEmail(
+    @CurrentUser('id') userId: string,
+    @Body() dto: SendEmailOtpDto,
+  ) {
+    return this.usersService.requestChangeEmail(userId, dto.newEmail);
+  }
+
+  @Patch('verify-change-email')
+  @ApiOperation({ summary: 'Verify and complete change email' })
+  async verifyChangeEmail(
+    @CurrentUser('id') userId: string,
+    @Body() dto: VerifyEmailOtpDto,
+  ) {
+    return this.usersService.verifyChangeEmail(userId, dto.newEmail, dto.code);
   }
 }

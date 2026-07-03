@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Post, Get, Patch, Delete, Param, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -80,7 +80,53 @@ export class AIController {
   @Post('chat')
   @ApiOperation({ summary: 'Initiate interactive chat with AI Coach' })
   @ApiResponse({ status: 200, description: 'AI response returned.' })
-  async getChatCoach(@CurrentUser('id') userId: string, @Body() dto: ChatDto) {
-    return this.aiService.getChatCoach(userId, dto.message, dto.history);
+  async getChatCoach(
+    @CurrentUser('id') userId: string,
+    @Body() dto: ChatDto,
+  ) {
+    return this.aiService.getChatCoach(userId, dto.message, dto.history, dto.chatId);
+  }
+
+  @Get('chats')
+  @ApiOperation({ summary: 'Retrieve user chat sessions history list' })
+  async getChats(@CurrentUser('id') userId: string) {
+    return this.aiService.getUserChats(userId);
+  }
+
+  @Post('chats')
+  @ApiOperation({ summary: 'Create a new blank chat session' })
+  async createChat(
+    @CurrentUser('id') userId: string,
+    @Body('title') title?: string,
+  ) {
+    return this.aiService.createUserChat(userId, title);
+  }
+
+  @Patch('chats/:id')
+  @ApiOperation({ summary: 'Rename an existing chat session title' })
+  async renameChat(
+    @CurrentUser('id') userId: string,
+    @Param('id') chatId: string,
+    @Body('title') title: string,
+  ) {
+    return this.aiService.renameUserChat(userId, chatId, title);
+  }
+
+  @Delete('chats/:id')
+  @ApiOperation({ summary: 'Delete a chat session history permanently' })
+  async deleteChat(
+    @CurrentUser('id') userId: string,
+    @Param('id') chatId: string,
+  ) {
+    return this.aiService.deleteUserChat(userId, chatId);
+  }
+
+  @Get('chats/:id/messages')
+  @ApiOperation({ summary: 'Retrieve messages for a specific chat' })
+  async getChatMessages(
+    @CurrentUser('id') userId: string,
+    @Param('id') chatId: string,
+  ) {
+    return this.aiService.getChatMessages(userId, chatId);
   }
 }

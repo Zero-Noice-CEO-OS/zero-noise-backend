@@ -74,6 +74,13 @@ export class DeepWorkController {
     return this.deepWorkService.findAll(userId, query);
   }
 
+  @Get('active')
+  @ApiOperation({ summary: 'Get current active or paused session' })
+  @ApiResponse({ status: 200, description: 'Active session returned.' })
+  async getActive(@CurrentUser('id') userId: string) {
+    return this.deepWorkService.getActive(userId);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get session details by ID' })
   @ApiResponse({ status: 200, description: 'Session details retrieved.' })

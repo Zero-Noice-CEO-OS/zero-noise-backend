@@ -441,7 +441,7 @@ export class SkillsService {
     });
 
     const count = activeSkills.length;
-    const currentCapability =
+    const averageScore =
       count > 0
         ? activeSkills.reduce((sum, s) => sum + s.currentScore, 0) / count
         : 0;
@@ -464,23 +464,69 @@ export class SkillsService {
       averageCapability = sum / entries.length;
     }
 
+    // Monthly growth calculation
+    const today = new Date();
+    const startOfThisMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    const startOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const endOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999);
+
+    const [thisMonthEntries, lastMonthEntries] = await Promise.all([
+      this.prisma.skillEntry.findMany({
+        where: {
+          userId,
+          date: { gte: startOfThisMonth },
+        },
+      }),
+      this.prisma.skillEntry.findMany({
+        where: {
+          userId,
+          date: { gte: startOfLastMonth, lte: endOfLastMonth },
+        },
+      }),
+    ]);
+
+    const getEntriesAverage = (entriesList: typeof entries) => {
+      if (entriesList.length === 0) return 0;
+      const sum = entriesList.reduce((total, e) => {
+        return (
+          total +
+          (e.speed +
+            e.quality +
+            e.consistency +
+            e.depth +
+            e.retention +
+            e.application +
+            e.confidence) /
+            7
+        );
+      }, 0);
+      return sum / entriesList.length;
+    };
+
+    const thisMonthAvg = getEntriesAverage(thisMonthEntries);
+    const lastMonthAvg = getEntriesAverage(lastMonthEntries);
+    const monthlyGrowth = lastMonthEntries.length > 0 ? thisMonthAvg - lastMonthAvg : 0;
+
     // Top and Weakest
     const sortedSkills = [...activeSkills].sort(
       (a, b) => b.currentScore - a.currentScore,
     );
     const topSkills = sortedSkills
       .slice(0, 3)
-      .map((s) => ({ name: s.name, currentScore: s.currentScore }));
+      .map((s) => ({ name: s.name, score: s.currentScore, currentScore: s.currentScore }));
     const weakestSkills = [...sortedSkills]
       .reverse()
       .slice(0, 3)
-      .map((s) => ({ name: s.name, currentScore: s.currentScore }));
+      .map((s) => ({ name: s.name, score: s.currentScore, currentScore: s.currentScore }));
 
     const metrics = await this.metricsService.getSkillMetrics(userId);
 
     return {
+      averageScore: Math.round(averageScore * 100) / 100,
+      totalTracked: count,
+      monthlyGrowth: Math.round(monthlyGrowth * 100) / 100,
       capabilitySummary: {
-        currentCapability: Math.round(currentCapability * 100) / 100,
+        currentCapability: Math.round(averageScore * 100) / 100,
         averageCapability: Math.round(averageCapability * 100) / 100,
       },
       topSkills,

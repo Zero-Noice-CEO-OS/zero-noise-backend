@@ -100,7 +100,31 @@ export class DeepWorkAnalyticsService {
     const currentStreak =
       await this.streakService.calculateCurrentStreak(userId);
 
+    const weeklyHistory: any[] = [];
+    const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      const endOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+      const daySessions = allCompleted.filter((s) => {
+        const sTime = new Date(s.startTime);
+        return sTime >= startOfDay && sTime <= endOfDay;
+      });
+      const minutes = daySessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+      weeklyHistory.push({
+        day: daysOfWeek[startOfDay.getDay()],
+        minutes,
+      });
+    }
+
     return {
+      todayTotalMinutes: todayFocusMinutes || 0,
+      weeklyTotalMinutes: weeklyFocusTime || 0,
+      averageSessionMinutes: averageSessionDuration || 0,
+      streakDays: currentStreak || 0,
+      weeklyHistory,
+      // Keep original keys for safety:
       todayFocusMinutes,
       todaySessions: todaySessions.length,
       averageSessionDuration,

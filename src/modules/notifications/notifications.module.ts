@@ -5,6 +5,7 @@ import { NotificationEventHooksService } from './service/notification-event-hook
 import { InAppProvider } from './providers/in-app.provider';
 import { EmailProvider } from './providers/email.provider';
 import { PushProvider } from './providers/push.provider';
+import { EmailNotificationService } from './service/email-notification.service';
 
 @Module({
   controllers: [NotificationsController],
@@ -14,7 +15,8 @@ import { PushProvider } from './providers/push.provider';
     InAppProvider,
     EmailProvider,
     PushProvider,
+    EmailNotificationService,
   ],
-  exports: [NotificationDispatcherService, NotificationEventHooksService],
+  exports: [NotificationDispatcherService, NotificationEventHooksService, EmailNotificationService],
 })
 export class NotificationsModule {}
