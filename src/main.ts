@@ -18,8 +18,10 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const port = configService.get<number>('PORT') || 4000;
-  const frontendUrl =
-    configService.get<string>('FRONTEND_URL') || 'http://localhost:3000';
+  const allowedOriginsString =
+    configService.get<string>('FRONTEND_URL') ||
+    'http://localhost:3000,http://localhost:3001,https://zero-noice-ceo-os.github.io';
+  const allowedOrigins = allowedOriginsString.split(',').map((o) => o.trim());
 
   // Security Headers (Helmet)
   app.use(helmet());
@@ -29,7 +31,14 @@ async function bootstrap() {
 
   // CORS
   app.enableCors({
-    origin: frontendUrl,
+    origin: (origin, callback) => {
+      // Allow requests with no origin (like mobile apps, curl, postman, or same-origin)
+      if (!origin || allowedOrigins.indexOf(origin) !== -1) {
+        callback(null, true);
+      } else {
+        callback(new Error(`Origin ${origin} not allowed by CORS`));
+      }
+    },
     credentials: true,
   });
 
