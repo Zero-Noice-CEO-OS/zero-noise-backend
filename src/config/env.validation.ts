@@ -12,7 +12,22 @@ export const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
     .default('development'),
-  FRONTEND_URL: z.string().url(),
+  FRONTEND_URL: z.string().refine(
+    (val) => {
+      const urls = val.split(',').map((url) => url.trim());
+      return urls.every((url) => {
+        try {
+          new URL(url);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    },
+    {
+      message: 'FRONTEND_URL must be a valid URL or a comma-separated list of valid URLs',
+    },
+  ),
   GNEWS_API_KEY: z.string().optional().or(z.literal('')),
 });
 
