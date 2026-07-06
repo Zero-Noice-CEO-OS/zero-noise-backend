@@ -87,6 +87,12 @@ export class AIController {
     return this.aiService.getChatCoach(userId, dto.message, dto.history, dto.chatId);
   }
 
+  @Get('usage')
+  @ApiOperation({ summary: 'Get daily AI usage prompt count' })
+  async getUsage(@CurrentUser('id') userId: string) {
+    return this.aiService.getUsage(userId);
+  }
+
   @Get('chats')
   @ApiOperation({ summary: 'Retrieve user chat sessions history list' })
   async getChats(@CurrentUser('id') userId: string) {

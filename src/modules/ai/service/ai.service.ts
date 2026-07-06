@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AIContextService } from '../../../shared/services/ai-context.service';
@@ -28,6 +28,25 @@ export class AIService {
     private parser: AIResponseParser,
     private configService: ConfigService,
   ) {}
+
+  async getUsage(userId: string) {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const count = await this.prisma.aIUsageLog.count({
+      where: {
+        userId,
+        createdAt: { gte: startOfToday },
+      },
+    });
+    return { count, limit: 20 };
+  }
+
+  private async checkRateLimit(userId: string) {
+    const usage = await this.getUsage(userId);
+    if (usage.count >= usage.limit) {
+      throw new BadRequestException("You've reached today's AI limit.");
+    }
+  }
 
   private async logUsage(
     userId: string,
@@ -65,20 +84,24 @@ export class AIService {
     const errMsg = err instanceof Error ? err.message : String(err);
     this.logger.error(`API Failure: ${errMsg}. Mapping fallback messages.`);
     
-    let friendlySummary = "I am currently analyzing your performance metrics. Let me know if you would like to align on your morning focus priorities.";
-    if (errMsg.includes('QUOTA_EXHAUSTED')) {
-      friendlySummary = "I've reached today's AI usage limit. Please try again tomorrow.";
-    } else if (errMsg.includes('TIMEOUT')) {
-      friendlySummary = "I'm taking a little longer than usual to analyze. Please wait a moment.";
-    }
-
-    const parsed = this.fallbackService.generateFallback(context, fallbackType);
-    parsed.summary = friendlySummary;
-    return this.formatResponse(parsed, true);
+    return {
+      summary: "AI Coach is temporarily unavailable.",
+      strengths: [],
+      weaknesses: [],
+      recommendations: [],
+      priorityActions: [],
+      motivationalMessage: "Please verify network connection and try again.",
+      error: true,
+      metadata: {
+        generatedAt: new Date().toISOString(),
+        fallbackUsed: true,
+      }
+    };
   }
 
   async getMorningCoach(userId: string) {
     this.logger.log(`AI Request Started: Morning Coach for user ${userId}`);
+    await this.checkRateLimit(userId);
     const requestType = AIRequestType.MORNING_COACH;
     const context = await this.contextService.getMorningContext(userId);
     const prompt = buildMorningPrompt(context);
@@ -104,6 +127,7 @@ export class AIService {
     this.logger.log(
       `AI Request Started: Daily Review Coach for user ${userId}`,
     );
+    await this.checkRateLimit(userId);
     const requestType = AIRequestType.REVIEW_COACH;
     const context = await this.contextService.getDailyReviewContext(userId);
     const prompt = buildDailyReviewPrompt(context);
@@ -127,6 +151,7 @@ export class AIService {
 
   async getWeeklyReviewCoach(userId: string) {
     this.logger.log(`AI Request Started: Weekly Coach for user ${userId}`);
+    await this.checkRateLimit(userId);
     const requestType = AIRequestType.REVIEW_COACH;
     const context = await this.contextService.getWeeklyReviewContext(userId);
     const prompt = buildWeeklyReviewPrompt(context);
@@ -150,6 +175,7 @@ export class AIService {
 
   async getMonthlyReviewCoach(userId: string) {
     this.logger.log(`AI Request Started: Monthly Coach for user ${userId}`);
+    await this.checkRateLimit(userId);
     const requestType = AIRequestType.REVIEW_COACH;
     const context = await this.contextService.getMonthlyReviewContext(userId);
     const prompt = buildMonthlyReviewPrompt(context);
@@ -173,6 +199,28 @@ export class AIService {
 
   async getStrategicCoach(userId: string, customQuestion?: string) {
     this.logger.log(`AI Request Started: Strategic Coach for user ${userId}`);
+    
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { createdAt: true },
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    const daysSinceCreation = Math.ceil((new Date().getTime() - user.createdAt.getTime()) / (1000 * 60 * 60 * 24));
+    if (daysSinceCreation < 30) {
+      return {
+        locked: true,
+        summary: "Strategic coaching unlocks after enough performance history.",
+        strengths: [],
+        weaknesses: [],
+        recommendations: [],
+        priorityActions: [],
+        motivationalMessage: "Unlock long-term habit audits in 30 days.",
+      };
+    }
+
+    await this.checkRateLimit(userId);
     const requestType = AIRequestType.STRATEGIC_COACH;
     const context = await this.contextService.getStrategicContext(userId);
     const prompt = buildStrategicPrompt(context, customQuestion);
@@ -190,10 +238,10 @@ export class AIService {
 
   async getChatCoach(userId: string, message: string, history?: string[], chatId?: string) {
     this.logger.log(`AI Request Started: Chat Coach for user ${userId}`);
+    await this.checkRateLimit(userId);
     const requestType = AIRequestType.CHAT;
     const context = await this.contextService.getChatContext(userId);
     
-    // Maintain only the last 12 turns to prevent tokens bloat and keep latency low
     const prunedHistory = history ? history.slice(-12) : [];
     const prompt = buildChatPrompt(context, message, prunedHistory);
 
