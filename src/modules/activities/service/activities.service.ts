@@ -56,7 +56,7 @@ export class ActivitiesService {
       throw new BadRequestException('End time must be after start time');
     }
 
-    await this.validateGoal(userId, dto.goalId);
+    await this.validateGoal(userId, dto.goalId || undefined);
 
     const activity = await this.prisma.activity.create({
       data: {

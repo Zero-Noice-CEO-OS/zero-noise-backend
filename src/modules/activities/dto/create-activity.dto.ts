@@ -8,6 +8,7 @@ import {
   Max,
   Min,
   IsDateString,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { ActivityCategory } from '@prisma/client';
@@ -41,8 +42,9 @@ export class CreateActivityDto {
     example: 'a0b1c2d3-e4f5-6789-abcd-ef0123456789',
   })
   @IsOptional()
+  @ValidateIf((obj, val) => val !== null && val !== '')
   @IsUUID('4')
-  goalId?: string;
+  goalId?: string | null;
 
   @ApiProperty({ example: '2026-07-01T09:00:00.000Z' })
   @IsNotEmpty()

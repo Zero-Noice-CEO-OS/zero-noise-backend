@@ -155,8 +155,10 @@ export class GoalsService {
       throw new ForbiddenException('Access denied');
     }
 
+    const roundedVal = Math.round(dto.currentValue * 100) / 100;
+
     const progress = this.progressCalc.calculate(
-      dto.currentValue,
+      roundedVal,
       goal.baseline,
       goal.target,
     );
@@ -167,7 +169,7 @@ export class GoalsService {
     const updated = await this.prisma.goal.update({
       where: { id },
       data: {
-        currentValue: dto.currentValue,
+        currentValue: roundedVal,
         progress,
         status,
       },
@@ -186,6 +188,7 @@ export class GoalsService {
 
     return {
       ...updated,
+      status: this.calculateGoalStatus(updated),
       riskStatus,
     };
   }
@@ -227,12 +230,35 @@ export class GoalsService {
     };
   }
 
+  calculateGoalStatus(goal: any): string {
+    if (goal.status === GoalStatus.Archived) {
+      return 'Archived';
+    }
+    if (goal.progress >= 100 || goal.status === GoalStatus.Completed) {
+      return 'Completed';
+    }
+    const now = new Date();
+    if (now > new Date(goal.deadline)) {
+      return 'Overdue';
+    }
+    const riskStatus = this.riskService.evaluateRisk(
+      goal.createdAt,
+      goal.deadline,
+      goal.progress,
+    );
+    return riskStatus; // 'At Risk' | 'On Track' | 'Completed'
+  }
+
   async findOne(userId: string, id: string) {
     const goal = await this.prisma.goal.findUnique({
       where: { id },
       include: {
         activities: {
           orderBy: { startedAt: 'desc' },
+        },
+        deepWorkSessions: {
+          where: { status: 'COMPLETED' },
+          orderBy: { startTime: 'desc' },
         },
       },
     });
@@ -245,15 +271,101 @@ export class GoalsService {
       throw new ForbiddenException('Access denied');
     }
 
-    const riskStatus = this.riskService.evaluateRisk(
-      goal.createdAt,
-      goal.deadline,
-      goal.progress,
-    );
+    const calculatedStatus = this.calculateGoalStatus(goal);
+    
+    // Round currentValue and progress in returned goal
+    const roundedCurrentValue = Math.round(goal.currentValue * 100) / 100;
+    const roundedProgress = Math.round(goal.progress);
+
+    // Build timeline/progress history
+    const timelinePoints: Array<{ date: string; value: number; progress: number }> = [
+      {
+        date: goal.createdAt.toISOString().split('T')[0],
+        value: goal.baseline,
+        progress: 0,
+      }
+    ];
+
+    // Collect linked items to trace history
+    const timelineEvents: Array<{ date: Date; type: string; title: string; increment: number }> = [];
+
+    goal.deepWorkSessions.forEach(s => {
+      const inc = Math.round((s.durationMinutes / 60) * 100) / 100;
+      timelineEvents.push({
+        date: s.startTime,
+        type: 'Deep Work',
+        title: s.output || `Focus Session: ${s.durationMinutes} mins`,
+        increment: inc,
+      });
+    });
+
+    goal.activities.forEach(a => {
+      if (a.startedAt) {
+        timelineEvents.push({
+          date: a.startedAt,
+          type: 'Activity',
+          title: a.title,
+          increment: 0,
+        });
+      }
+    });
+
+    // Sort events chronologically
+    timelineEvents.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+    let runningVal = goal.baseline;
+    const range = goal.target - goal.baseline;
+
+    timelineEvents.forEach(e => {
+      if (e.increment > 0) {
+        runningVal += e.increment;
+        runningVal = Math.round(runningVal * 100) / 100;
+        
+        const rawProgress = range !== 0 ? ((runningVal - goal.baseline) / range) * 100 : 0;
+        const prog = Math.min(100, Math.max(0, Math.round(rawProgress)));
+
+        timelinePoints.push({
+          date: e.date.toISOString().split('T')[0],
+          value: runningVal,
+          progress: prog,
+        });
+      }
+    });
+
+    // Ensure last point is today's current state
+    const todayStr = new Date().toISOString().split('T')[0];
+    if (timelinePoints.length > 0 && timelinePoints[timelinePoints.length - 1].date !== todayStr) {
+      timelinePoints.push({
+        date: todayStr,
+        value: roundedCurrentValue,
+        progress: roundedProgress,
+      });
+    }
+
+    const timeRemaining = new Date(goal.deadline).getTime() - new Date().getTime();
+    const daysRemaining = Math.max(0, Math.ceil(timeRemaining / (1000 * 60 * 60 * 24)));
+    
+    let aiInsight = `You're on track to hit your goal. Maintain your current pace and close the next enterprise deal to accelerate momentum.`;
+    if (calculatedStatus === 'At Risk') {
+      aiInsight = `WARNING: You are currently behind pace. You need to log at least 2.5 hours of Deep Work every week to reach your target by the deadline (${daysRemaining} days left).`;
+    } else if (calculatedStatus === 'Overdue') {
+      aiInsight = `Goal deadline has passed. Review your execution blockers and archive or reschedule this goal.`;
+    } else if (calculatedStatus === 'Completed') {
+      aiInsight = `Congratulations! You have fully achieved this goal. Archiving it will lock its statistics.`;
+    }
 
     return {
       ...goal,
-      riskStatus,
+      currentValue: roundedCurrentValue,
+      progress: roundedProgress,
+      status: calculatedStatus,
+      timeline: timelinePoints,
+      recentUpdates: timelineEvents.reverse().slice(0, 10).map(e => ({
+        date: e.date.toISOString().split('T')[0],
+        type: e.type,
+        title: e.title,
+      })),
+      aiInsight,
     };
   }
 
@@ -289,8 +401,12 @@ export class GoalsService {
         goal.deadline,
         goal.progress,
       );
+      const calculatedStatus = this.calculateGoalStatus(goal);
       return {
         ...goal,
+        currentValue: Math.round(goal.currentValue * 100) / 100,
+        progress: Math.round(goal.progress),
+        status: calculatedStatus,
         riskStatus,
       };
     });

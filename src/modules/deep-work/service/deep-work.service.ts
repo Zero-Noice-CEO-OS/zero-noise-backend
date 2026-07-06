@@ -228,9 +228,15 @@ export class DeepWorkService {
       });
       if (goal) {
         const additionalHours = durationMinutes / 60;
-        const newCurrentValue = Number(goal.currentValue || 0) + additionalHours;
-        const targetValue = Number(goal.target || 1);
-        const newProgress = Math.min(100, Math.round((newCurrentValue / targetValue) * 100));
+        const newCurrentValue = Math.round((Number(goal.currentValue || 0) + additionalHours) * 100) / 100;
+        const range = goal.target - goal.baseline;
+        let newProgress = 0;
+        if (range === 0) {
+          newProgress = newCurrentValue >= goal.target ? 100 : 0;
+        } else {
+          const rawProgress = ((newCurrentValue - goal.baseline) / range) * 100;
+          newProgress = Math.min(100, Math.max(0, Math.round(rawProgress)));
+        }
 
         await this.prisma.goal.update({
           where: { id: session.goalId },

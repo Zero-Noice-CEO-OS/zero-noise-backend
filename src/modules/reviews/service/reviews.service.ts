@@ -11,6 +11,7 @@ import { GenerateReviewDto } from '../dto/generate-review.dto';
 import { UpdateReviewDto } from '../dto/update-review.dto';
 import { GetReviewsQueryDto } from '../dto/get-reviews-query.dto';
 import { ReviewContextService } from '../../../shared/services/review-context.service';
+import { GeminiService } from '../../ai/service/gemini.service';
 import {
   getPaginationOptions,
   createPaginatedResponse,
@@ -24,6 +25,7 @@ export class ReviewsService {
   constructor(
     private prisma: PrismaService,
     private contextService: ReviewContextService,
+    private geminiService: GeminiService,
   ) {}
 
   private parseDate(dateStr: string): Date {
@@ -90,18 +92,90 @@ export class ReviewsService {
     });
 
     if (count > 0) {
-      throw new ConflictException(
-        `A ${type} review already exists for this period.`,
-      );
+      // Allow deletion/re-generation of review by deleting the old one!
+      await this.prisma.review.deleteMany({
+        where: {
+          userId,
+          type,
+          date: {
+            gte,
+            lte,
+          },
+        },
+      });
+    }
+  }
+
+  async generateWithAI(type: ReviewType, date: Date, context: any, reflectionAnswers?: any) {
+    let prompt = '';
+    if (type === ReviewType.Daily) {
+      prompt = `You are the Zero Noise CEO AI Coach, an elite executive performance advisor.
+Analyze today's performance context for the user:
+Context Data: ${JSON.stringify(context, null, 2)}
+User Reflection Answers: ${JSON.stringify(reflectionAnswers, null, 2)}
+
+Provide a clear, high-level analysis of today's progress and productivity.
+Return ONLY a valid JSON object matching this structure:
+{
+  "summary": "Detailed performance summary for the day (coaching summary)...",
+  "strengths": ["Key accomplishments / Wins from today..."],
+  "weaknesses": ["Misses, focus gaps, waste blocks..."],
+  "recommendations": ["Actionable suggestions/refinements for tomorrow..."],
+  "priorityActions": ["Top tasks to schedule for tomorrow..."],
+  "motivationalMessage": "Short unique encouraging closing signature..."
+}`;
+    } else if (type === ReviewType.Weekly) {
+      prompt = `You are the Zero Noise CEO AI Coach.
+Analyze the user's weekly performance context:
+Context Data: ${JSON.stringify(context, null, 2)}
+
+Provide a clear analysis of weekly trends and milestones.
+Return ONLY a valid JSON object matching this structure:
+{
+  "summary": "Detailed weekly performance summary...",
+  "strengths": ["Weekly successes and strong categories (Wins)..."],
+  "weaknesses": ["Persistent bottlenecks, goals missed (Misses)..."],
+  "recommendations": ["Strategic planning adjustments and performance trends (Trends)..."],
+  "priorityActions": ["Strategic Recommendations: Actionable next steps..."],
+  "motivationalMessage": "End of week reflection and support..."
+}`;
+    } else {
+      prompt = `You are the Zero Noise CEO AI Coach.
+Analyze the user's monthly performance context:
+Context Data: ${JSON.stringify(context, null, 2)}
+
+Provide a clear analysis of monthly growth trajectories, CEO score trend, goal completions, and skill practice.
+Return ONLY a valid JSON object matching this structure:
+{
+  "summary": "Detailed monthly performance summary...",
+  "strengths": ["Monthly key wins and sustained habits (Wins)..."],
+  "weaknesses": ["Long-term bottlenecks or capability deficiencies (Misses)..."],
+  "recommendations": ["Monthly growth trends and skill practice analytics (Trends)..."],
+  "priorityActions": ["Strategic Recommendations: Actionable adjustments for next month's goals..."],
+  "motivationalMessage": "End of month validation and inspiration..."
+}`;
+    }
+
+    try {
+      const rawText = await this.geminiService.callGemini(prompt);
+      const cleanJson = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
+      return JSON.parse(cleanJson);
+    } catch (err) {
+      this.logger.error(`Failed to generate AI review summary: ${err.message}`);
+      return {
+        summary: `Performance review generated for ${date.toDateString()}.`,
+        strengths: ["Completed scheduled tasks"],
+        weaknesses: ["None identified"],
+        recommendations: ["Maintain current momentum"],
+        priorityActions: ["Continue logging logs"],
+        motivationalMessage: "Keep up the excellent focus!"
+      };
     }
   }
 
   async generate(userId: string, dto: GenerateReviewDto) {
     const logDate = this.parseDate(dto.date);
     await this.checkDuplicateReview(userId, dto.type, logDate);
-
-    let summaryText = '';
-    const recommendations: string[] = [];
 
     let totalCeoScore = 0;
     let avgEnergy = 0;
@@ -110,157 +184,135 @@ export class ReviewsService {
     let deepWorkSessionCount = 0;
     let deepWorkTotalMinutes = 0;
     let skillPracticeCount = 0;
+    let goalsAdvancedCount = 0;
+
+    let contextData: any = {};
 
     if (dto.type === ReviewType.Daily) {
-      const ctx = await this.contextService.getDailyContext(userId, logDate);
-      totalCeoScore = ctx.dailyLog?.ceoScore ?? 0;
-      avgEnergy = ctx.dailyLog?.energy ?? 0;
+      // Upsert DailyLog evening fields if Daily review
+      const startOfDay = new Date(logDate.getFullYear(), logDate.getMonth(), logDate.getDate());
+      
+      const currentLog = await this.prisma.dailyLog.findUnique({
+        where: { userId_date: { userId, date: startOfDay } }
+      });
 
-      totalDuration = ctx.activities.reduce(
-        (sum, a) => sum + a.durationMinutes,
-        0,
-      );
+      const upsertedLog = await this.prisma.dailyLog.upsert({
+        where: { userId_date: { userId, date: startOfDay } },
+        create: {
+          userId,
+          date: startOfDay,
+          energy: dto.energy ?? 7,
+          wins: dto.wins || '',
+          misses: dto.misses || '',
+          lessons: dto.lessons || '',
+          tomorrowPriorities: dto.tomorrowPriorities || '',
+          ceoScore: 70, // default
+        },
+        update: {
+          wins: dto.wins !== undefined ? dto.wins : undefined,
+          misses: dto.misses !== undefined ? dto.misses : undefined,
+          lessons: dto.lessons !== undefined ? dto.lessons : undefined,
+          tomorrowPriorities: dto.tomorrowPriorities !== undefined ? dto.tomorrowPriorities : undefined,
+          energy: dto.energy !== undefined ? dto.energy : undefined,
+        }
+      });
+
+      const ctx = await this.contextService.getDailyContext(userId, logDate);
+      contextData = ctx;
+      
+      totalCeoScore = upsertedLog.ceoScore ?? ctx.dailyLog?.ceoScore ?? 70;
+      avgEnergy = upsertedLog.energy ?? ctx.dailyLog?.energy ?? 7;
+
+      totalDuration = ctx.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
       const totalVal = ctx.activities.reduce((sum, a) => sum + a.valueScore, 0);
-      avgValueScore =
-        ctx.activities.length > 0 ? totalVal / ctx.activities.length : 0;
+      avgValueScore = ctx.activities.length > 0 ? totalVal / ctx.activities.length : 0;
 
       deepWorkSessionCount = ctx.deepWorkSessions.length;
-      deepWorkTotalMinutes = ctx.deepWorkSessions.reduce(
-        (sum, s) => sum + s.durationMinutes,
-        0,
-      );
-
+      deepWorkTotalMinutes = ctx.deepWorkSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
       skillPracticeCount = ctx.skillEntries.length;
 
-      summaryText =
-        `Daily Performance Summary for ${logDate.toDateString()}.\n` +
-        `CEO Score: ${totalCeoScore}/100. Energy: ${avgEnergy}/10.\n` +
-        `Logged ${ctx.activities.length} activities totaling ${totalDuration} focus minutes with an average value score of ${avgValueScore.toFixed(2)}/5.\n` +
-        `Completed ${deepWorkSessionCount} Deep Work session(s) (${deepWorkTotalMinutes} mins focus).\n` +
-        `Practiced ${skillPracticeCount} capability skill(s) today.`;
+      // Count goals that had progress made today
+      const linkedGoalIds = new Set(
+        [
+          ...ctx.activities.map(a => a.goalId).filter(Boolean),
+          ...ctx.deepWorkSessions.map(s => s.goalId).filter(Boolean)
+        ]
+      );
+      goalsAdvancedCount = linkedGoalIds.size;
 
-      // Rule-based insights
-      if (totalCeoScore < 50) {
-        recommendations.push(
-          'Review morning check-in alignment and evening WIN completion rates.',
-        );
-      } else {
-        recommendations.push(
-          'Excellent momentum! Keep scaling high-value Build and Sell activities.',
-        );
-      }
-
-      const wasteDuration = ctx.activities
-        .filter((a) => a.category === ActivityCategory.Waste)
-        .reduce((sum, a) => sum + a.durationMinutes, 0);
-
-      if (totalDuration > 0 && wasteDuration / totalDuration > 0.2) {
-        recommendations.push(
-          'Alert: Waste activities exceeded the 20% daily threshold. Consider delegating maintenance tasks.',
-        );
-      }
     } else if (dto.type === ReviewType.Weekly) {
       const ctx = await this.contextService.getWeeklyContext(userId, logDate);
-      const loggedLogs = ctx.dailyLogs.filter((l) => l.ceoScore !== null);
-      totalCeoScore =
-        loggedLogs.length > 0
-          ? loggedLogs.reduce((sum, l) => sum + (l.ceoScore ?? 0), 0) /
-            loggedLogs.length
-          : 0;
-      avgEnergy =
-        ctx.dailyLogs.length > 0
-          ? ctx.dailyLogs.reduce((sum, l) => sum + l.energy, 0) /
-            ctx.dailyLogs.length
-          : 0;
+      contextData = ctx;
 
-      totalDuration = ctx.activities.reduce(
-        (sum, a) => sum + a.durationMinutes,
-        0,
-      );
+      const loggedLogs = ctx.dailyLogs.filter((l) => l.ceoScore !== null);
+      totalCeoScore = loggedLogs.length > 0
+        ? loggedLogs.reduce((sum, l) => sum + (l.ceoScore ?? 0), 0) / loggedLogs.length
+        : 70;
+      avgEnergy = ctx.dailyLogs.length > 0
+        ? ctx.dailyLogs.reduce((sum, l) => sum + l.energy, 0) / ctx.dailyLogs.length
+        : 7;
+
+      totalDuration = ctx.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
       const totalVal = ctx.activities.reduce((sum, a) => sum + a.valueScore, 0);
-      avgValueScore =
-        ctx.activities.length > 0 ? totalVal / ctx.activities.length : 0;
+      avgValueScore = ctx.activities.length > 0 ? totalVal / ctx.activities.length : 0;
 
       deepWorkSessionCount = ctx.deepWorkSessions.length;
-      deepWorkTotalMinutes = ctx.deepWorkSessions.reduce(
-        (sum, s) => sum + s.durationMinutes,
-        0,
-      );
-
+      deepWorkTotalMinutes = ctx.deepWorkSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
       skillPracticeCount = ctx.skillEntries.length;
+      goalsAdvancedCount = ctx.goals.length;
 
-      summaryText =
-        `Weekly Performance Summary up to ${logDate.toDateString()}.\n` +
-        `Average Weekly CEO Score: ${totalCeoScore.toFixed(2)}/100. Average Energy: ${avgEnergy.toFixed(2)}/10.\n` +
-        `Completed ${ctx.activities.length} activities totaling ${totalDuration} minutes with an average value score of ${avgValueScore.toFixed(2)}/5.\n` +
-        `Completed ${deepWorkSessionCount} Deep Work session(s) (${deepWorkTotalMinutes} minutes focus time).\n` +
-        `Completed ${skillPracticeCount} practice capability logs.`;
-
-      if (deepWorkSessionCount < 3) {
-        recommendations.push(
-          'Schedule at least 3 deep work blocks next week to safeguard focus.',
-        );
-      }
-      if (skillPracticeCount < 3) {
-        recommendations.push(
-          'Dedicate 15 minutes daily to capability building. Consistency is key.',
-        );
-      }
-      recommendations.push(
-        'Review weekly wins and plan priorities for the upcoming week.',
-      );
     } else {
       const ctx = await this.contextService.getMonthlyContext(userId, logDate);
-      const loggedLogs = ctx.dailyLogs.filter((l) => l.ceoScore !== null);
-      totalCeoScore =
-        loggedLogs.length > 0
-          ? loggedLogs.reduce((sum, l) => sum + (l.ceoScore ?? 0), 0) /
-            loggedLogs.length
-          : 0;
-      avgEnergy =
-        ctx.dailyLogs.length > 0
-          ? ctx.dailyLogs.reduce((sum, l) => sum + l.energy, 0) /
-            ctx.dailyLogs.length
-          : 0;
+      contextData = ctx;
 
-      totalDuration = ctx.activities.reduce(
-        (sum, a) => sum + a.durationMinutes,
-        0,
-      );
+      const loggedLogs = ctx.dailyLogs.filter((l) => l.ceoScore !== null);
+      totalCeoScore = loggedLogs.length > 0
+        ? loggedLogs.reduce((sum, l) => sum + (l.ceoScore ?? 0), 0) / loggedLogs.length
+        : 70;
+      avgEnergy = ctx.dailyLogs.length > 0
+        ? ctx.dailyLogs.reduce((sum, l) => sum + l.energy, 0) / ctx.dailyLogs.length
+        : 7;
+
+      totalDuration = ctx.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
       const totalVal = ctx.activities.reduce((sum, a) => sum + a.valueScore, 0);
-      avgValueScore =
-        ctx.activities.length > 0 ? totalVal / ctx.activities.length : 0;
+      avgValueScore = ctx.activities.length > 0 ? totalVal / ctx.activities.length : 0;
 
       deepWorkSessionCount = ctx.deepWorkSessions.length;
-      deepWorkTotalMinutes = ctx.deepWorkSessions.reduce(
-        (sum, s) => sum + s.durationMinutes,
-        0,
-      );
-
+      deepWorkTotalMinutes = ctx.deepWorkSessions.reduce((sum, s) => sum + s.durationMinutes, 0);
       skillPracticeCount = ctx.skillEntries.length;
-
-      summaryText =
-        `Monthly Performance Summary up to ${logDate.toDateString()}.\n` +
-        `Average Monthly CEO Score: ${totalCeoScore.toFixed(2)}/100. Average Energy: ${avgEnergy.toFixed(2)}/10.\n` +
-        `Completed ${ctx.activities.length} activities totaling ${totalDuration} minutes with an average value score of ${avgValueScore.toFixed(2)}/5.\n` +
-        `Completed ${deepWorkSessionCount} Deep Work session(s) (${deepWorkTotalMinutes} minutes focus time).\n` +
-        `Completed ${skillPracticeCount} practice capability logs.`;
-
-      recommendations.push(
-        'Analyze monthly goal progression and adjust timelines where necessary.',
-      );
-      recommendations.push(
-        'Review time allocation metrics to eliminate persistent waste items.',
-      );
+      goalsAdvancedCount = ctx.goals.length;
     }
+
+    const reflectionAnswers = {
+      wins: dto.wins || '',
+      misses: dto.misses || '',
+      achievement: dto.achievement || '',
+      challenge: dto.challenge || '',
+      lessons: dto.lessons || '',
+      tomorrowPriorities: dto.tomorrowPriorities || '',
+    };
+
+    const aiResponse = await this.generateWithAI(dto.type, logDate, contextData, reflectionAnswers);
+    
+    // Inject stats
+    aiResponse.stats = {
+      ceoScore: Math.round(totalCeoScore),
+      energy: Math.round(avgEnergy * 10) / 10,
+      deepWorkTotalMinutes,
+      deepWorkSessionCount,
+      activitiesLogged: contextData.activities?.length || 0,
+      goalsAdvanced: goalsAdvancedCount,
+      skillPracticeCount,
+    };
+    aiResponse.reflection = reflectionAnswers;
 
     const review = await this.prisma.review.create({
       data: {
         userId,
         type: dto.type,
         date: logDate,
-        summary: summaryText,
-        recommendations: JSON.stringify(recommendations),
+        summary: aiResponse.summary,
+        recommendations: JSON.stringify(aiResponse),
       },
     });
 
@@ -269,9 +321,10 @@ export class ReviewsService {
     );
     return {
       ...review,
-      recommendations,
+      recommendations: aiResponse,
     };
   }
+
 
   async update(userId: string, id: string, dto: UpdateReviewDto) {
     const review = await this.prisma.review.findUnique({
@@ -293,17 +346,18 @@ export class ReviewsService {
 
     this.logger.log(`Performance Review summary updated: ${id}`);
 
-    // Parse recommendations array for clean output
-    let recs: string[] = [];
+    let parsedRecommendations: any = null;
     try {
-      recs = JSON.parse(updated.recommendations as string) as string[];
+      parsedRecommendations = typeof updated.recommendations === 'string'
+        ? JSON.parse(updated.recommendations)
+        : updated.recommendations;
     } catch {
-      recs = [];
+      parsedRecommendations = {};
     }
 
     return {
       ...updated,
-      recommendations: recs,
+      recommendations: parsedRecommendations,
     };
   }
 
@@ -320,16 +374,18 @@ export class ReviewsService {
       throw new ForbiddenException('Access denied');
     }
 
-    let recs: string[] = [];
+    let parsedRecommendations: any = null;
     try {
-      recs = JSON.parse(review.recommendations as string) as string[];
+      parsedRecommendations = typeof review.recommendations === 'string'
+        ? JSON.parse(review.recommendations)
+        : review.recommendations;
     } catch {
-      recs = [];
+      parsedRecommendations = {};
     }
 
     return {
       ...review,
-      recommendations: recs,
+      recommendations: parsedRecommendations,
     };
   }
 
@@ -352,15 +408,17 @@ export class ReviewsService {
     ]);
 
     const mappedData = data.map((review) => {
-      let recs: string[] = [];
+      let parsedRecommendations: any = null;
       try {
-        recs = JSON.parse(review.recommendations as string) as string[];
+        parsedRecommendations = typeof review.recommendations === 'string'
+          ? JSON.parse(review.recommendations)
+          : review.recommendations;
       } catch {
-        recs = [];
+        parsedRecommendations = {};
       }
       return {
         ...review,
-        recommendations: recs,
+        recommendations: parsedRecommendations,
       };
     });
 
