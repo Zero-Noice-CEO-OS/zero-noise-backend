@@ -288,6 +288,7 @@ export class DeepWorkService {
       where: { id },
       data: {
         ...(dto.output !== undefined && { output: dto.output }),
+        ...(dto.interruptions !== undefined && { interruptions: dto.interruptions }),
         ...(!isFinished &&
           dto.goalId !== undefined && { goalId: dto.goalId || null }),
         ...(!isFinished &&

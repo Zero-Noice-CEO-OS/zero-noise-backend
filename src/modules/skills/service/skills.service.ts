@@ -209,6 +209,9 @@ export class SkillsService {
       confidence: dto.confidence,
     });
 
+    const scoreDiff = calculatedScore - skill.currentScore;
+    const cappedScore = Math.round((skill.currentScore + (Math.abs(scoreDiff) > 1.0 ? Math.sign(scoreDiff) * 1.0 : scoreDiff)) * 100) / 100;
+
     const [entry] = await this.prisma.$transaction([
       this.prisma.skillEntry.create({
         data: {
@@ -227,7 +230,7 @@ export class SkillsService {
       }),
       this.prisma.skill.update({
         where: { id: skillId },
-        data: { currentScore: calculatedScore },
+        data: { currentScore: cappedScore },
       }),
     ]);
 
@@ -289,6 +292,16 @@ export class SkillsService {
       confidence,
     });
 
+    const skill = await this.prisma.skill.findUnique({
+      where: { id: entry.skillId },
+    });
+    if (!skill) {
+      throw new NotFoundException(`Skill not found`);
+    }
+
+    const scoreDiff = calculatedScore - skill.currentScore;
+    const cappedScore = Math.round((skill.currentScore + (Math.abs(scoreDiff) > 1.0 ? Math.sign(scoreDiff) * 1.0 : scoreDiff)) * 100) / 100;
+
     const oldDate = entry.date;
 
     const [updatedEntry] = await this.prisma.$transaction([
@@ -308,7 +321,7 @@ export class SkillsService {
       }),
       this.prisma.skill.update({
         where: { id: entry.skillId },
-        data: { currentScore: calculatedScore },
+        data: { currentScore: cappedScore },
       }),
     ]);
 

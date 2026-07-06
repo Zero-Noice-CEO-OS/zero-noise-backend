@@ -20,4 +20,10 @@ export class UpdateDeepWorkSessionDto {
   @IsInt()
   @Min(1)
   plannedDurationMinutes?: number;
+
+  @ApiProperty({ required: false, example: 2, minimum: 0 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  interruptions?: number;
 }
