@@ -103,21 +103,45 @@ export class DeepWorkAnalyticsService {
     const weeklyHistory: any[] = [];
     const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-      const endOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+    
+    // Find current Sunday
+    const getSunday = (d: Date) => {
+      const date = new Date(d);
+      const day = date.getDay();
+      const diff = date.getDate() - day;
+      const sun = new Date(date.setDate(diff));
+      sun.setHours(0, 0, 0, 0);
+      return sun;
+    };
+    
+    const currentSunday = getSunday(new Date());
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    for (let j = 0; j < 7; j++) {
+      const dayDate = new Date(currentSunday);
+      dayDate.setDate(currentSunday.getDate() + j);
+      dayDate.setHours(0, 0, 0, 0);
+      
+      const isFuture = dayDate.getTime() > today.getTime();
+      
+      const startOfDay = new Date(dayDate);
+      const endOfDay = new Date(dayDate);
+      endOfDay.setHours(23, 59, 59, 999);
+      
       const daySessions = allCompleted.filter((s) => {
         const sTime = new Date(s.startTime);
         return sTime >= startOfDay && sTime <= endOfDay;
       });
-      const minutes = daySessions.reduce((sum, s) => sum + s.durationMinutes, 0);
-      const dateString = `${startOfDay.getDate().toString().padStart(2, '0')} ${months[startOfDay.getMonth()]}`;
+      
+      const minutes = isFuture ? 0 : daySessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+      const dateString = `${dayDate.getDate().toString().padStart(2, '0')} ${months[dayDate.getMonth()]}`;
+      
       weeklyHistory.push({
-        day: daysOfWeek[startOfDay.getDay()],
+        day: daysOfWeek[dayDate.getDay()],
         dateStr: dateString,
         minutes,
+        isFuture,
       });
     }
 

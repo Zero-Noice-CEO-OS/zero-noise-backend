@@ -22,6 +22,7 @@ import { CreateActivityDto } from '../dto/create-activity.dto';
 import { UpdateActivityDto } from '../dto/update-activity.dto';
 import { GetActivitiesQueryDto } from '../dto/get-activities-query.dto';
 import { ActivitySummaryQueryDto } from '../dto/activity-summary-query.dto';
+import { WeeklyHistoryQueryDto } from '../dto/weekly-history-query.dto';
 
 @ApiTags('Activities')
 @ApiBearerAuth()
@@ -51,6 +52,19 @@ export class ActivitiesController {
     @Query() query: GetActivitiesQueryDto,
   ) {
     return this.activitiesService.findAll(userId, query);
+  }
+
+  @Get('weekly-history')
+  @ApiOperation({ summary: 'Get weekly history aggregation for activities' })
+  @ApiResponse({
+    status: 200,
+    description: 'Weekly history retrieved successfully.',
+  })
+  async getWeeklyHistory(
+    @CurrentUser('id') userId: string,
+    @Query() query: WeeklyHistoryQueryDto,
+  ) {
+    return this.activitiesService.getWeeklyHistory(userId, query);
   }
 
   @Get('summary')

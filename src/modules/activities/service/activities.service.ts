@@ -10,6 +10,7 @@ import { CreateActivityDto } from '../dto/create-activity.dto';
 import { UpdateActivityDto } from '../dto/update-activity.dto';
 import { GetActivitiesQueryDto } from '../dto/get-activities-query.dto';
 import { ActivitySummaryQueryDto } from '../dto/activity-summary-query.dto';
+import { WeeklyHistoryQueryDto } from '../dto/weekly-history-query.dto';
 import { CeoScoreCalculator } from '../../../shared/calculators/ceo-score/ceo-score.calculator';
 import {
   getPaginationOptions,
@@ -309,6 +310,51 @@ export class ActivitiesService {
 
     const noiseAlerts = await this.calculateRollingNoise(userId, to);
 
+    const weeklyHistory: any[] = [];
+    const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    
+    // Find current Sunday
+    const getSunday = (d: Date) => {
+      const date = new Date(d);
+      const day = date.getDay();
+      const diff = date.getDate() - day;
+      const sun = new Date(date.setDate(diff));
+      sun.setHours(0, 0, 0, 0);
+      return sun;
+    };
+    
+    const currentSunday = getSunday(new Date());
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    for (let j = 0; j < 7; j++) {
+      const dayDate = new Date(currentSunday);
+      dayDate.setDate(currentSunday.getDate() + j);
+      dayDate.setHours(0, 0, 0, 0);
+      
+      const isFuture = dayDate.getTime() > today.getTime();
+      
+      const startOfDay = new Date(dayDate);
+      const endOfDay = new Date(dayDate);
+      endOfDay.setHours(23, 59, 59, 999);
+      
+      const dayActivities = activities.filter((a) => {
+        const actTime = a.startedAt ? new Date(a.startedAt) : null;
+        return actTime && actTime >= startOfDay && actTime <= endOfDay;
+      });
+      
+      const minutes = isFuture ? 0 : dayActivities.reduce((sum, a) => sum + a.durationMinutes, 0);
+      const dateString = `${dayDate.getDate().toString().padStart(2, '0')} ${months[dayDate.getMonth()]}`;
+      
+      weeklyHistory.push({
+        day: daysOfWeek[dayDate.getDay()],
+        dateStr: dateString,
+        minutes,
+        isFuture,
+      });
+    }
+
     return {
       totalDurationMinutes: totalMinutes,
       timeAllocation,
@@ -316,6 +362,189 @@ export class ActivitiesService {
       valueScoreAverage,
       noiseAlerts,
       activityCounts,
+      weeklyHistory,
+    };
+  }
+
+  async getWeeklyHistory(userId: string, query: WeeklyHistoryQueryDto) {
+    // 1. Find user's earliest activity or deep work session or user creation date to establish Week 1
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { createdAt: true },
+    });
+
+    const earliestActivity = await this.prisma.activity.findFirst({
+      where: { userId },
+      orderBy: { startedAt: 'asc' },
+      select: { startedAt: true },
+    });
+
+    const earliestDeepWork = await this.prisma.deepWorkSession.findFirst({
+      where: { userId },
+      orderBy: { startTime: 'asc' },
+      select: { startTime: true },
+    });
+
+    let firstDate = user?.createdAt || new Date();
+    if (earliestActivity?.startedAt && earliestActivity.startedAt < firstDate) {
+      firstDate = earliestActivity.startedAt;
+    }
+    if (earliestDeepWork?.startTime && earliestDeepWork.startTime < firstDate) {
+      firstDate = earliestDeepWork.startTime;
+    }
+
+    const getSunday = (d: Date) => {
+      const date = new Date(d);
+      const day = date.getDay();
+      const diff = date.getDate() - day;
+      const sun = new Date(date.setDate(diff));
+      sun.setHours(0, 0, 0, 0);
+      return sun;
+    };
+
+    const firstSunday = getSunday(firstDate);
+    const today = new Date();
+    const todaySunday = getSunday(today);
+
+    // Generate weeks
+    const weeks: Array<{
+      weekNumber: number;
+      startDate: Date;
+      endDate: Date;
+      label: string;
+    }> = [];
+
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const formatDayMonth = (d: Date) => {
+      return `${d.getDate().toString().padStart(2, '0')} ${monthNames[d.getMonth()]}`;
+    };
+
+    const tempSun = new Date(firstSunday);
+    let weekIndex = 1;
+    while (tempSun <= todaySunday) {
+      const sun = new Date(tempSun);
+      const sat = new Date(sun);
+      sat.setDate(sun.getDate() + 6);
+      sat.setHours(23, 59, 59, 999);
+
+      weeks.push({
+        weekNumber: weekIndex,
+        startDate: sun,
+        endDate: sat,
+        label: `Week ${weekIndex} (${formatDayMonth(sun)} - ${formatDayMonth(sat)})`,
+      });
+
+      tempSun.setDate(tempSun.getDate() + 7);
+      weekIndex++;
+    }
+
+    // Default to the current week (latest week in the list) if none requested
+    let selectedWeek = weeks[weeks.length - 1];
+    if (query.week) {
+      const cleanWeekStr = query.week.replace('Week ', '').trim();
+      const num = parseInt(cleanWeekStr, 10);
+      const found = weeks.find((w) => w.weekNumber === num);
+      if (found) {
+        selectedWeek = found;
+      }
+    }
+
+    // Determine target range for database query
+    let queryFrom = selectedWeek ? selectedWeek.startDate : firstSunday;
+    let queryTo = selectedWeek ? selectedWeek.endDate : today;
+
+    // Override if Date range filter is provided
+    if (query.from) {
+      const parsedFrom = new Date(query.from);
+      if (!isNaN(parsedFrom.getTime())) {
+        queryFrom = parsedFrom;
+      }
+    }
+    if (query.to) {
+      const parsedTo = new Date(query.to);
+      if (!isNaN(parsedTo.getTime())) {
+        queryTo = parsedTo;
+        queryTo.setHours(23, 59, 59, 999);
+      }
+    }
+
+    // Query matching activities
+    const where: any = {
+      userId,
+      startedAt: {
+        gte: queryFrom,
+        lte: queryTo,
+      },
+    };
+
+    if (query.category) {
+      where.category = query.category;
+    }
+
+    if (query.goalId && query.goalId !== 'All') {
+      where.goalId = query.goalId;
+    }
+
+    const activities = await this.prisma.activity.findMany({
+      where,
+      orderBy: { startedAt: 'asc' },
+      include: { goal: true },
+    });
+
+    // If we have a selected week, populate day-by-day stats (7 columns)
+    let days: any[] = [];
+    if (selectedWeek) {
+      const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      for (let j = 0; j < 7; j++) {
+        const dayDate = new Date(selectedWeek.startDate);
+        dayDate.setDate(selectedWeek.startDate.getDate() + j);
+        dayDate.setHours(0, 0, 0, 0);
+
+        const normalizedToday = new Date(today);
+        normalizedToday.setHours(0, 0, 0, 0);
+        const isFuture = dayDate.getTime() > normalizedToday.getTime();
+
+        // Calculate total minutes for this day
+        const dayStart = new Date(dayDate);
+        const dayEnd = new Date(dayDate);
+        dayEnd.setHours(23, 59, 59, 999);
+
+        const dayActivities = activities.filter((a) => {
+          const actTime = a.startedAt ? new Date(a.startedAt) : null;
+          return actTime && actTime >= dayStart && actTime <= dayEnd;
+        });
+
+        const totalMins = isFuture
+          ? 0
+          : dayActivities.reduce((sum, a) => sum + a.durationMinutes, 0);
+
+        days.push({
+          date: dayDate.toISOString().split('T')[0],
+          dayName: daysOfWeek[j],
+          dateStr: formatDayMonth(dayDate),
+          totalMinutes: totalMins,
+          isFuture,
+        });
+      }
+    }
+
+    return {
+      weeks: weeks.map((w) => ({
+        weekNumber: w.weekNumber,
+        label: w.label,
+        startDate: w.startDate.toISOString().split('T')[0],
+        endDate: w.endDate.toISOString().split('T')[0],
+      })),
+      selectedWeek: selectedWeek
+        ? {
+            weekNumber: selectedWeek.weekNumber,
+            label: selectedWeek.label,
+            startDate: selectedWeek.startDate.toISOString().split('T')[0],
+            endDate: selectedWeek.endDate.toISOString().split('T')[0],
+            days,
+            activities,
+          }
+        : null,
     };
   }
 

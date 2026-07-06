@@ -24,6 +24,7 @@ import { CompleteDeepWorkSessionDto } from '../dto/complete-deep-work-session.dt
 import { UpdateDeepWorkSessionDto } from '../dto/update-deep-work-session.dto';
 import { GetDeepWorkQueryDto } from '../dto/get-deep-work-query.dto';
 import { DeepWorkSummaryQueryDto } from '../dto/deep-work-summary-query.dto';
+import { DeepWorkWeeklyHistoryQueryDto } from '../dto/weekly-history-query.dto';
 
 @ApiTags('Deep Work')
 @ApiBearerAuth()
@@ -43,6 +44,16 @@ export class DeepWorkController {
     @Body() dto: StartDeepWorkSessionDto,
   ) {
     return this.deepWorkService.start(userId, dto);
+  }
+
+  @Get('weekly-history')
+  @ApiOperation({ summary: 'Get weekly history aggregation for deep work' })
+  @ApiResponse({ status: 200, description: 'Weekly history retrieved.' })
+  async getWeeklyHistory(
+    @CurrentUser('id') userId: string,
+    @Query() query: DeepWorkWeeklyHistoryQueryDto,
+  ) {
+    return this.deepWorkService.getWeeklyHistory(userId, query);
   }
 
   @Get('summary')
