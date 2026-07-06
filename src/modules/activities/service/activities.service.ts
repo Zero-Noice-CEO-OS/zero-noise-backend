@@ -201,7 +201,10 @@ export class ActivitiesService {
         where.startedAt.gte = this.parseDateString(query.from);
       }
       if (query.to) {
-        where.startedAt.lte = this.parseDateString(query.to);
+        const toDate = this.parseDateString(query.to);
+        const toEndOfDay = new Date(toDate);
+        toEndOfDay.setHours(23, 59, 59, 999);
+        where.startedAt.lte = toEndOfDay;
       }
     }
 
@@ -230,13 +233,15 @@ export class ActivitiesService {
   async getSummary(userId: string, query: ActivitySummaryQueryDto) {
     const from = this.parseDateString(query.from);
     const to = this.parseDateString(query.to);
+    const toEndOfDay = new Date(to);
+    toEndOfDay.setHours(23, 59, 59, 999);
 
     const activities = await this.prisma.activity.findMany({
       where: {
         userId,
         startedAt: {
           gte: from,
-          lte: to,
+          lte: toEndOfDay,
         },
       },
     });
@@ -269,14 +274,32 @@ export class ActivitiesService {
       activityCounts[a.category] += 1;
     });
 
+    let sumPercentages = 0;
     const timeAllocation: Record<string, number> = {};
-    Object.keys(categoryTotals).forEach((cat) => {
+    const categoriesList = Object.keys(categoryTotals) as ActivityCategory[];
+    
+    categoriesList.forEach((cat) => {
       const percentage =
         totalMinutes > 0
-          ? (categoryTotals[cat as ActivityCategory] / totalMinutes) * 100
+          ? (categoryTotals[cat] / totalMinutes) * 100
           : 0;
-      timeAllocation[cat] = Math.round(percentage * 100) / 100;
+      const rounded = Math.round(percentage * 10) / 10;
+      timeAllocation[cat] = rounded;
+      sumPercentages += rounded;
     });
+
+    if (totalMinutes > 0 && sumPercentages !== 100) {
+      let maxCat = categoriesList[0];
+      let maxMins = categoryTotals[maxCat];
+      categoriesList.forEach((cat) => {
+        if (categoryTotals[cat] > maxMins) {
+          maxMins = categoryTotals[cat];
+          maxCat = cat;
+        }
+      });
+      const diff = 100 - sumPercentages;
+      timeAllocation[maxCat] = Math.round((timeAllocation[maxCat] + diff) * 10) / 10;
+    }
 
     const totalValue = activities.reduce((sum, a) => sum + a.valueScore, 0);
     const valueScoreAverage =
