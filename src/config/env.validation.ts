@@ -5,7 +5,7 @@ export const envSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(1),
   JWT_REFRESH_SECRET: z.string().min(1),
   GEMINI_API_KEY: z.string().optional().or(z.literal('')),
-  GEMINI_MODEL: z.string().default('gemini-1.5-flash'),
+  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
   AI_TIMEOUT_MS: z.coerce.number().default(10000),
   AI_MAX_RETRIES: z.coerce.number().default(2),
   PORT: z.coerce.number().default(4000),

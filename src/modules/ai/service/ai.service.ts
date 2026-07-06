@@ -72,7 +72,7 @@ export class AIService {
       ...parsed,
       metadata: {
         model:
-          this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.1-flash-lite',
+          process.env.GEMINI_MODEL || 'gemini-2.5-flash',
         provider: 'google',
         generatedAt: new Date().toISOString(),
         fallbackUsed,
@@ -82,7 +82,7 @@ export class AIService {
 
   private async handleFallback(err: any, context: any, requestType: AIRequestType, fallbackType: string) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    this.logger.error(`API Failure: ${errMsg}. Mapping fallback messages.`);
+    this.logger.error(`API Failure: ${errMsg}. Mapping fallback messages.`, err instanceof Error ? err.stack : undefined);
     
     return {
       summary: "AI Coach is temporarily unavailable.",
