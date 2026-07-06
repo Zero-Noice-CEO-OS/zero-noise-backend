@@ -102,6 +102,7 @@ export class DeepWorkAnalyticsService {
 
     const weeklyHistory: any[] = [];
     const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
@@ -112,8 +113,10 @@ export class DeepWorkAnalyticsService {
         return sTime >= startOfDay && sTime <= endOfDay;
       });
       const minutes = daySessions.reduce((sum, s) => sum + s.durationMinutes, 0);
+      const dateString = `${startOfDay.getDate().toString().padStart(2, '0')} ${months[startOfDay.getMonth()]}`;
       weeklyHistory.push({
         day: daysOfWeek[startOfDay.getDay()],
+        dateStr: dateString,
         minutes,
       });
     }
