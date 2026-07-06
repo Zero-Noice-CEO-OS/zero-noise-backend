@@ -224,26 +224,41 @@ model SkillEntry {
 }
 
 model Goal {
-  id               String            @id @default(uuid()) @db.Uuid
-  userId           String            @db.Uuid
+  id               String               @id @default(uuid()) @db.Uuid
+  userId           String               @db.Uuid
   level            GoalLevel
   title            String
   metric           String
-  baseline         Float             @default(0)
+  baseline         Float                @default(0)
   target           Float
-  currentValue     Float             @default(0)
-  progress         Float             @default(0)
+  currentValue     Float                @default(0)
+  progress         Float                @default(0)
   deadline         DateTime
   nextAction       String?
-  status           GoalStatus        @default(Active)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  status           GoalStatus           @default(Active)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
   activities       Activity[]
   deepWorkSessions DeepWorkSession[]
-  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  progressUpdates  GoalProgressUpdate[]
 
   @@index([userId, status])
   @@index([userId, level])
+}
+
+model GoalProgressUpdate {
+  id            String   @id @default(uuid()) @db.Uuid
+  goalId        String   @db.Uuid
+  date          DateTime @default(now())
+  previousValue Float
+  currentValue  Float
+  change        Float
+  source        String   // 'Activity' | 'Deep Work' | 'Manual'
+  sourceId      String?  
+  goal          Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId])
 }
 
 model Review {

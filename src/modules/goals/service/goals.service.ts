@@ -38,6 +38,103 @@ export class GoalsService {
     return parsed;
   }
 
+  async logProgressUpdate(
+    goalId: string,
+    previousValue: number,
+    currentValue: number,
+    source: 'Activity' | 'Deep Work' | 'Manual',
+    sourceId?: string,
+  ) {
+    const change = Math.round((currentValue - previousValue) * 100) / 100;
+    await this.prisma.goalProgressUpdate.create({
+      data: {
+        goalId,
+        previousValue,
+        currentValue,
+        change,
+        source,
+        sourceId: sourceId || null,
+        date: new Date(),
+      },
+    });
+  }
+
+  calculateGoalPaceAndStatus(goal: any) {
+    const now = new Date();
+    const isCompleted = goal.progress >= 100 || goal.status === 'Completed';
+    const isArchived = goal.status === 'Archived';
+    
+    const totalDuration = new Date(goal.deadline).getTime() - new Date(goal.createdAt).getTime();
+    const elapsed = now.getTime() - new Date(goal.createdAt).getTime();
+    const expectedProgress = totalDuration > 0 
+      ? Math.min(100, Math.max(0, (elapsed / totalDuration) * 100))
+      : 0;
+
+    let daysBehind = 0;
+    let daysAhead = 0;
+    let paceOutput = 'On Schedule';
+    let calculatedStatus = 'On Track';
+
+    if (isCompleted) {
+      paceOutput = 'Completed';
+      calculatedStatus = 'Completed';
+    } else if (isArchived) {
+      paceOutput = 'Archived';
+      calculatedStatus = 'Archived';
+    } else if (now > new Date(goal.deadline)) {
+      const overdueMs = now.getTime() - new Date(goal.deadline).getTime();
+      const overdueDays = Math.max(1, Math.round(overdueMs / (1000 * 60 * 60 * 24)));
+      paceOutput = `Overdue by ${overdueDays} days`;
+      calculatedStatus = 'Overdue';
+    } else {
+      const progressRatio = goal.progress / 100;
+      const expectedElapsed = progressRatio * totalDuration;
+      const msDifference = elapsed - expectedElapsed;
+      const daysDiff = msDifference / (1000 * 60 * 60 * 24);
+
+      if (daysDiff > 0.5) {
+        daysBehind = Math.round(daysDiff);
+        if (daysBehind > 0) {
+          paceOutput = `Behind by ${daysBehind} days`;
+          if (expectedProgress - goal.progress >= 15) {
+            calculatedStatus = 'Behind Schedule';
+          } else {
+            calculatedStatus = 'At Risk';
+          }
+        }
+      } else if (daysDiff < -0.5) {
+        daysAhead = Math.round(Math.abs(daysDiff));
+        if (daysAhead > 0) {
+          paceOutput = `Ahead by ${daysAhead} days`;
+          calculatedStatus = 'On Track';
+        }
+      } else {
+        paceOutput = 'On Schedule';
+        calculatedStatus = 'On Track';
+      }
+    }
+
+    // Edge check: If progress is 0, status is Draft/Active
+    if (goal.progress === 0 && !isArchived && !isCompleted && calculatedStatus === 'On Track') {
+      calculatedStatus = 'Active';
+    }
+
+    return {
+      expectedProgress: Math.round(expectedProgress),
+      actualProgress: Math.round(goal.progress),
+      daysBehind,
+      daysAhead,
+      paceOutput,
+      calculatedStatus,
+    };
+  }
+
+  // Backwards compatibility status evaluation
+  calculateGoalStatus(goal: any): string {
+    const pace = this.calculateGoalPaceAndStatus(goal);
+    return pace.calculatedStatus;
+  }
+
   async create(userId: string, dto: CreateGoalDto) {
     if (dto.target === dto.baseline) {
       throw new BadRequestException('Target cannot be equal to baseline');
@@ -52,11 +149,11 @@ export class GoalsService {
       data: {
         userId,
         title: dto.title,
-        level: dto.level,
+        level: dto.level as GoalLevel,
         metric: dto.metric,
         baseline: dto.baseline,
         target: dto.target,
-        currentValue: dto.baseline, // defaults to baseline
+        currentValue: dto.baseline,
         progress: 0,
         deadline,
         nextAction: dto.nextAction || null,
@@ -66,12 +163,20 @@ export class GoalsService {
 
     this.logger.log(`Goal created: ${goal.id} for user ${userId}`);
 
+    // Log the initial baseline progress update
+    await this.logProgressUpdate(goal.id, dto.baseline, dto.baseline, 'Manual', 'Initial Baseline');
+
     // Recalculate CEO Score
     await this.ceoScoreCalculator.recalculateDailyScore(userId, new Date());
 
+    const paceInfo = this.calculateGoalPaceAndStatus(goal);
+
     return {
       ...goal,
-      riskStatus: 'On Track',
+      status: paceInfo.calculatedStatus,
+      riskStatus: paceInfo.calculatedStatus,
+      pace: paceInfo.paceOutput,
+      daysBehind: paceInfo.daysBehind,
     };
   }
 
@@ -113,7 +218,7 @@ export class GoalsService {
       where: { id },
       data: {
         ...(dto.title && { title: dto.title }),
-        ...(dto.level && { level: dto.level }),
+        ...(dto.level && { level: dto.level as GoalLevel }),
         ...(dto.metric && { metric: dto.metric }),
         ...(dto.baseline !== undefined && { baseline }),
         ...(dto.target !== undefined && { target }),
@@ -130,15 +235,14 @@ export class GoalsService {
     // Recalculate CEO Score
     await this.ceoScoreCalculator.recalculateDailyScore(userId, new Date());
 
-    const riskStatus = this.riskService.evaluateRisk(
-      updated.createdAt,
-      updated.deadline,
-      updated.progress,
-    );
+    const paceInfo = this.calculateGoalPaceAndStatus(updated);
 
     return {
       ...updated,
-      riskStatus,
+      status: paceInfo.calculatedStatus,
+      riskStatus: paceInfo.calculatedStatus,
+      pace: paceInfo.paceOutput,
+      daysBehind: paceInfo.daysBehind,
     };
   }
 
@@ -156,6 +260,7 @@ export class GoalsService {
     }
 
     const roundedVal = Math.round(dto.currentValue * 100) / 100;
+    const previousValue = goal.currentValue;
 
     const progress = this.progressCalc.calculate(
       roundedVal,
@@ -163,7 +268,6 @@ export class GoalsService {
       goal.target,
     );
 
-    // If progress is 100%, we automatically mark the status as Completed
     const status = progress >= 100 ? GoalStatus.Completed : goal.status;
 
     const updated = await this.prisma.goal.update({
@@ -177,19 +281,20 @@ export class GoalsService {
 
     this.logger.log(`Goal progress updated for: ${id}. Progress: ${progress}%`);
 
+    // Log metric update
+    await this.logProgressUpdate(id, previousValue, roundedVal, 'Manual');
+
     // Recalculate CEO Score
     await this.ceoScoreCalculator.recalculateDailyScore(userId, new Date());
 
-    const riskStatus = this.riskService.evaluateRisk(
-      updated.createdAt,
-      updated.deadline,
-      updated.progress,
-    );
+    const paceInfo = this.calculateGoalPaceAndStatus(updated);
 
     return {
       ...updated,
-      status: this.calculateGoalStatus(updated),
-      riskStatus,
+      status: paceInfo.calculatedStatus,
+      riskStatus: paceInfo.calculatedStatus,
+      pace: paceInfo.paceOutput,
+      daysBehind: paceInfo.daysBehind,
     };
   }
 
@@ -218,35 +323,15 @@ export class GoalsService {
     // Recalculate CEO Score
     await this.ceoScoreCalculator.recalculateDailyScore(userId, new Date());
 
-    const riskStatus = this.riskService.evaluateRisk(
-      archived.createdAt,
-      archived.deadline,
-      archived.progress,
-    );
+    const paceInfo = this.calculateGoalPaceAndStatus(archived);
 
     return {
       ...archived,
-      riskStatus,
+      status: paceInfo.calculatedStatus,
+      riskStatus: paceInfo.calculatedStatus,
+      pace: paceInfo.paceOutput,
+      daysBehind: paceInfo.daysBehind,
     };
-  }
-
-  calculateGoalStatus(goal: any): string {
-    if (goal.status === GoalStatus.Archived) {
-      return 'Archived';
-    }
-    if (goal.progress >= 100 || goal.status === GoalStatus.Completed) {
-      return 'Completed';
-    }
-    const now = new Date();
-    if (now > new Date(goal.deadline)) {
-      return 'Overdue';
-    }
-    const riskStatus = this.riskService.evaluateRisk(
-      goal.createdAt,
-      goal.deadline,
-      goal.progress,
-    );
-    return riskStatus; // 'At Risk' | 'On Track' | 'Completed'
   }
 
   async findOne(userId: string, id: string) {
@@ -260,6 +345,9 @@ export class GoalsService {
           where: { status: 'COMPLETED' },
           orderBy: { startTime: 'desc' },
         },
+        progressUpdates: {
+          orderBy: { date: 'asc' },
+        },
       },
     });
 
@@ -271,100 +359,75 @@ export class GoalsService {
       throw new ForbiddenException('Access denied');
     }
 
-    const calculatedStatus = this.calculateGoalStatus(goal);
+    const paceInfo = this.calculateGoalPaceAndStatus(goal);
     
-    // Round currentValue and progress in returned goal
     const roundedCurrentValue = Math.round(goal.currentValue * 100) / 100;
     const roundedProgress = Math.round(goal.progress);
 
-    // Build timeline/progress history
-    const timelinePoints: Array<{ date: string; value: number; progress: number }> = [
-      {
+    // Build timeline points from DB progress updates logs
+    const timelinePoints = goal.progressUpdates.map(u => ({
+      date: u.date.toISOString().split('T')[0],
+      value: Math.round(u.currentValue * 100) / 100,
+      progress: Math.min(100, Math.max(0, Math.round(((u.currentValue - goal.baseline) / Math.max(1, goal.target - goal.baseline)) * 100))),
+    }));
+
+    if (timelinePoints.length === 0) {
+      timelinePoints.push({
         date: goal.createdAt.toISOString().split('T')[0],
         value: goal.baseline,
         progress: 0,
-      }
-    ];
-
-    // Collect linked items to trace history
-    const timelineEvents: Array<{ date: Date; type: string; title: string; increment: number }> = [];
-
-    goal.deepWorkSessions.forEach(s => {
-      const inc = Math.round((s.durationMinutes / 60) * 100) / 100;
-      timelineEvents.push({
-        date: s.startTime,
-        type: 'Deep Work',
-        title: s.output || `Focus Session: ${s.durationMinutes} mins`,
-        increment: inc,
-      });
-    });
-
-    goal.activities.forEach(a => {
-      if (a.startedAt) {
-        timelineEvents.push({
-          date: a.startedAt,
-          type: 'Activity',
-          title: a.title,
-          increment: 0,
-        });
-      }
-    });
-
-    // Sort events chronologically
-    timelineEvents.sort((a, b) => a.date.getTime() - b.date.getTime());
-
-    let runningVal = goal.baseline;
-    const range = goal.target - goal.baseline;
-
-    timelineEvents.forEach(e => {
-      if (e.increment > 0) {
-        runningVal += e.increment;
-        runningVal = Math.round(runningVal * 100) / 100;
-        
-        const rawProgress = range !== 0 ? ((runningVal - goal.baseline) / range) * 100 : 0;
-        const prog = Math.min(100, Math.max(0, Math.round(rawProgress)));
-
-        timelinePoints.push({
-          date: e.date.toISOString().split('T')[0],
-          value: runningVal,
-          progress: prog,
-        });
-      }
-    });
-
-    // Ensure last point is today's current state
-    const todayStr = new Date().toISOString().split('T')[0];
-    if (timelinePoints.length > 0 && timelinePoints[timelinePoints.length - 1].date !== todayStr) {
-      timelinePoints.push({
-        date: todayStr,
-        value: roundedCurrentValue,
-        progress: roundedProgress,
       });
     }
+
+    // Build metric history logs list
+    const metricHistory = goal.progressUpdates.map(u => ({
+      date: u.date.toISOString().split('T')[0],
+      previousValue: Math.round(u.previousValue * 100) / 100,
+      currentValue: Math.round(u.currentValue * 100) / 100,
+      change: Math.round(u.change * 100) / 100,
+      source: u.source,
+    })).reverse();
+
+    // Map recent updates chronologically
+    const recentUpdates = goal.progressUpdates.slice().reverse().slice(0, 10).map(u => {
+      let title = `Value updated to ${u.currentValue}`;
+      if (u.source === 'Deep Work') {
+        title = `Deep Work session completed (+${u.change} hrs)`;
+      } else if (u.source === 'Activity') {
+        title = `Activity linked to Goal`;
+      }
+      return {
+        date: u.date.toISOString().split('T')[0],
+        time: u.date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        title,
+        type: u.source,
+      };
+    });
 
     const timeRemaining = new Date(goal.deadline).getTime() - new Date().getTime();
     const daysRemaining = Math.max(0, Math.ceil(timeRemaining / (1000 * 60 * 60 * 24)));
     
-    let aiInsight = `You're on track to hit your goal. Maintain your current pace and close the next enterprise deal to accelerate momentum.`;
-    if (calculatedStatus === 'At Risk') {
-      aiInsight = `WARNING: You are currently behind pace. You need to log at least 2.5 hours of Deep Work every week to reach your target by the deadline (${daysRemaining} days left).`;
-    } else if (calculatedStatus === 'Overdue') {
-      aiInsight = `Goal deadline has passed. Review your execution blockers and archive or reschedule this goal.`;
-    } else if (calculatedStatus === 'Completed') {
-      aiInsight = `Congratulations! You have fully achieved this goal. Archiving it will lock its statistics.`;
+    // Dynamic data-driven AI coaching insights
+    let aiInsight = `You're on track to achieve "${goal.title}" by ${new Date(goal.deadline).toLocaleDateString()}. Maintain your current execution velocity.`;
+    if (paceInfo.calculatedStatus === 'Behind Schedule' || paceInfo.calculatedStatus === 'At Risk') {
+      aiInsight = `WARNING: "${goal.title}" is currently ${paceInfo.paceOutput}. Log at least 2.5 hours of Deep Work every week to reach your target by the deadline (${daysRemaining} days left).`;
+    } else if (paceInfo.calculatedStatus === 'Overdue') {
+      aiInsight = `Deadline has passed for "${goal.title}" (${paceInfo.paceOutput}). Review execution bottlenecks and reschedule or archive this goal.`;
+    } else if (paceInfo.calculatedStatus === 'Completed') {
+      aiInsight = `Congratulations! You achieved "${goal.title}" ahead of the target deadline. Archiving it will lock its statistics.`;
     }
 
     return {
       ...goal,
       currentValue: roundedCurrentValue,
       progress: roundedProgress,
-      status: calculatedStatus,
+      status: paceInfo.calculatedStatus,
+      riskStatus: paceInfo.calculatedStatus,
+      pace: paceInfo.paceOutput,
+      daysBehind: paceInfo.daysBehind,
       timeline: timelinePoints,
-      recentUpdates: timelineEvents.reverse().slice(0, 10).map(e => ({
-        date: e.date.toISOString().split('T')[0],
-        type: e.type,
-        title: e.title,
-      })),
+      metricHistory,
+      recentUpdates,
       aiInsight,
     };
   }
@@ -376,10 +439,10 @@ export class GoalsService {
       userId,
     };
     if (query.status) {
-      where.status = query.status;
+      where.status = query.status as GoalStatus;
     }
     if (query.level) {
-      where.level = query.level;
+      where.level = query.level as GoalLevel;
     }
 
     const sortBy = query.sortBy || 'createdAt';
@@ -396,18 +459,15 @@ export class GoalsService {
     ]);
 
     const mappedData = data.map((goal) => {
-      const riskStatus = this.riskService.evaluateRisk(
-        goal.createdAt,
-        goal.deadline,
-        goal.progress,
-      );
-      const calculatedStatus = this.calculateGoalStatus(goal);
+      const paceInfo = this.calculateGoalPaceAndStatus(goal);
       return {
         ...goal,
         currentValue: Math.round(goal.currentValue * 100) / 100,
         progress: Math.round(goal.progress),
-        status: calculatedStatus,
-        riskStatus,
+        status: paceInfo.calculatedStatus,
+        riskStatus: paceInfo.calculatedStatus,
+        pace: paceInfo.paceOutput,
+        daysBehind: paceInfo.daysBehind,
       };
     });
 
