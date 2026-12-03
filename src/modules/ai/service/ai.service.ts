@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AIContextService } from '../../../shared/services/ai-context.service';
@@ -238,6 +238,9 @@ export class AIService {
 
   async getChatCoach(userId: string, message: string, history?: string[], chatId?: string) {
     this.logger.log(`AI Request Started: Chat Coach for user ${userId}`);
+    if (chatId) {
+      await this.assertChatOwnership(userId, chatId);
+    }
     await this.checkRateLimit(userId);
     const requestType = AIRequestType.CHAT;
     const context = await this.contextService.getChatContext(userId);
@@ -295,25 +298,38 @@ export class AIService {
     });
   }
 
+  private async assertChatOwnership(userId: string, chatId: string) {
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { id: true, userId: true },
+    });
+    if (!chat) {
+      throw new NotFoundException(`Chat with ID ${chatId} not found`);
+    }
+    if (chat.userId !== userId) {
+      throw new ForbiddenException('Access denied');
+    }
+    return chat;
+  }
+
   async renameUserChat(userId: string, chatId: string, title: string) {
+    await this.assertChatOwnership(userId, chatId);
     return this.prisma.chat.update({
-      where: { id: chatId, userId },
+      where: { id: chatId },
       data: { title },
     });
   }
 
   async deleteUserChat(userId: string, chatId: string) {
+    await this.assertChatOwnership(userId, chatId);
     await this.prisma.chat.delete({
-      where: { id: chatId, userId },
+      where: { id: chatId },
     });
     return { success: true };
   }
 
   async getChatMessages(userId: string, chatId: string) {
-    const chat = await this.prisma.chat.findUnique({
-      where: { id: chatId, userId },
-    });
-    if (!chat) return [];
+    await this.assertChatOwnership(userId, chatId);
 
     return this.prisma.message.findMany({
       where: { chatId },

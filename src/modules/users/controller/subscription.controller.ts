@@ -42,7 +42,12 @@ export class SubscriptionController {
     @CurrentUser('id') userId: string,
     @Body() dto: UpgradeSubscriptionDto,
   ) {
-    return this.subService.upgradeSubscription(userId, dto.planName, dto.billingCycle);
+    return this.subService.upgradeSubscription(userId, dto.planName, dto.billingCycle, {
+      razorpayPaymentId: dto.razorpayPaymentId,
+      razorpayOrderId: dto.razorpayOrderId,
+      razorpaySubscriptionId: dto.razorpaySubscriptionId,
+      razorpaySignature: dto.razorpaySignature,
+    });
   }
 
   @Post('cancel')

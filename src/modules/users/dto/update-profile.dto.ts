@@ -9,11 +9,6 @@ export class UpdateProfileDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
-  @IsEmail()
-  email?: string;
-
-  @ApiProperty({ required: false })
-  @IsOptional()
   @IsString()
   timezone?: string;
 
@@ -21,11 +16,6 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsString()
   mobileNumber?: string;
-
-  @ApiProperty({ required: false })
-  @IsOptional()
-  @IsString()
-  role?: string;
 }
 
 export class ChangePasswordDto {

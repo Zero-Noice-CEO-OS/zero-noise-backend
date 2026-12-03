@@ -84,33 +84,62 @@ export class SubscriptionService {
     };
   }
 
+  private verifyRazorpaySignature(params: {
+    razorpayPaymentId?: string;
+    razorpayOrderId?: string;
+    razorpaySubscriptionId?: string;
+    razorpaySignature?: string;
+  }) {
+    if (!params.razorpayPaymentId || !params.razorpaySignature) {
+      throw new BadRequestException('Payment confirmation parameters missing');
+    }
+
+    const secret = process.env.RAZORPAY_KEY_SECRET;
+    if (!secret) {
+      throw new InternalServerErrorException('Payment gateway secret is not configured');
+    }
+
+    let payload = '';
+    if (params.razorpaySubscriptionId) {
+      payload = `${params.razorpayPaymentId}|${params.razorpaySubscriptionId}`;
+    } else if (params.razorpayOrderId) {
+      payload = `${params.razorpayOrderId}|${params.razorpayPaymentId}`;
+    } else {
+      throw new BadRequestException('Razorpay orderId or subscriptionId is required for signature verification');
+    }
+
+    const expectedSignature = crypto
+      .createHmac('sha256', secret)
+      .update(payload)
+      .digest('hex');
+
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    const providedBuf = Buffer.from(params.razorpaySignature, 'utf8');
+    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      throw new BadRequestException('Invalid payment signature');
+    }
+  }
+
   async purchaseSubscription(userId: string, dto: PurchaseSubscriptionDto) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
-    // Perform Razorpay Signature verification if method != cod
-    if (dto.method !== 'cod') {
-      if (!dto.razorpayPaymentId || !dto.razorpaySignature) {
-        throw new BadRequestException('Payment confirmation parameters missing');
-      }
+    const isFreePlan = dto.planName === 'Free' || dto.planName === 'Free Tier';
 
-      // In production verify webhook or payment details. Here we do safe validation
-      const secret = process.env.RAZORPAY_KEY_SECRET || 'rzp_test_secret';
-      let expectedSignature = '';
-
-      if (dto.razorpaySubscriptionId) {
-        expectedSignature = crypto
-          .createHmac('sha256', secret)
-          .update(dto.razorpayPaymentId + '|' + dto.razorpaySubscriptionId)
-          .digest('hex');
+    if (!isFreePlan) {
+      if (dto.method === 'cod') {
+        if (process.env.NODE_ENV === 'production') {
+          throw new BadRequestException('Cash on Delivery bypass is disabled in production');
+        }
       } else {
-        expectedSignature = crypto
-          .createHmac('sha256', secret)
-          .update(dto.razorpayPaymentId + '|' + 'rzp_order_dummy') // Mocked structure logic
-          .digest('hex');
+        this.verifyRazorpaySignature({
+          razorpayPaymentId: dto.razorpayPaymentId,
+          razorpayOrderId: dto.razorpayOrderId,
+          razorpaySubscriptionId: dto.razorpaySubscriptionId,
+          razorpaySignature: dto.razorpaySignature,
+        });
+        this.logger.log(`Verified payment signature: ${dto.razorpayPaymentId}`);
       }
-
-      this.logger.log(`Verified payment signature: ${dto.razorpayPaymentId}`);
     }
 
     // Determine pricing plan amount
@@ -138,8 +167,6 @@ export class SubscriptionService {
     }
 
     const invoiceNumber = `INV-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    const isFreePlan = planName === 'Free' || planName === 'Free Tier';
 
     const result = await this.prisma.$transaction(async (tx) => {
       // Update Mobile Number
@@ -236,7 +263,17 @@ export class SubscriptionService {
     };
   }
 
-  async upgradeSubscription(userId: string, targetPlan: string, cycle: string) {
+  async upgradeSubscription(
+    userId: string,
+    targetPlan: string,
+    cycle: string,
+    paymentParams?: {
+      razorpayPaymentId?: string;
+      razorpayOrderId?: string;
+      razorpaySubscriptionId?: string;
+      razorpaySignature?: string;
+    },
+  ) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
@@ -244,6 +281,9 @@ export class SubscriptionService {
     if (!sub) throw new BadRequestException('No active subscription found to upgrade.');
 
     const proration = await this.calculateProratedDiff(userId, targetPlan, cycle);
+    if (proration.diff > 0) {
+      this.verifyRazorpaySignature(paymentParams || {});
+    }
     const oldPlanName = sub.plan;
 
     const expiresAt = new Date();

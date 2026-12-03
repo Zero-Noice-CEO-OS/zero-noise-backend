@@ -23,15 +23,13 @@ export class CapabilityScoreCalculator {
 
     let totalScoreSum = 0;
     entries.forEach((e) => {
-      const sum =
-        e.speed +
-        e.quality +
-        e.consistency +
-        e.depth +
-        e.retention +
-        e.application +
-        e.confidence;
-      totalScoreSum += sum / 7;
+      const weighted =
+        e.speed * 0.15 +
+        e.quality * 0.25 +
+        e.consistency * 0.25 +
+        e.retention * 0.15 +
+        e.application * 0.2;
+      totalScoreSum += weighted;
     });
 
     const averageScore = totalScoreSum / entries.length;

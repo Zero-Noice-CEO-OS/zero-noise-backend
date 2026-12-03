@@ -37,6 +37,11 @@ export class PurchaseSubscriptionDto {
   @IsString()
   razorpayPaymentId?: string;
 
+  @ApiProperty({ example: 'order_active_123' })
+  @IsOptional()
+  @IsString()
+  razorpayOrderId?: string;
+
   @ApiProperty({ example: 'sub_active_123' })
   @IsOptional()
   @IsString()
@@ -63,4 +68,24 @@ export class UpgradeSubscriptionDto {
   @IsNotEmpty()
   @IsString()
   billingCycle!: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  razorpayPaymentId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  razorpayOrderId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  razorpaySubscriptionId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  razorpaySignature?: string;
 }

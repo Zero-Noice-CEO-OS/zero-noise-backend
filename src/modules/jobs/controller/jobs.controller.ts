@@ -1,5 +1,6 @@
 import {
   Controller,
+  Headers,
   Post,
   Param,
   UseGuards,
@@ -28,10 +29,15 @@ export class JobsController {
     summary: 'Manually trigger a background job execution (Admin/Dev only)',
   })
   @ApiResponse({ status: 200, description: 'Job executed successfully.' })
-  async runJob(@CurrentUser('email') email: string, @Param('job') job: string) {
-    if (process.env.NODE_ENV !== 'development' && !email.includes('admin')) {
+  async runJob(
+    @Headers('x-admin-secret') adminSecret: string | undefined,
+    @Param('job') job: string,
+  ) {
+    const expectedSecret = process.env.ADMIN_JOB_SECRET;
+    const isDev = process.env.NODE_ENV === 'development';
+    if (!isDev && (!expectedSecret || adminSecret !== expectedSecret)) {
       throw new UnauthorizedException(
-        'Manual triggers are restricted to development or admin accounts',
+        'Manual triggers are restricted to development or valid admin credentials',
       );
     }
 

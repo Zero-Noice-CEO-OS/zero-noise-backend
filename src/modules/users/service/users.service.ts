@@ -48,28 +48,12 @@ export class UsersService {
   }
 
   async updateProfile(id: string, dto: UpdateProfileDto) {
-    if (dto.email) {
-      const emailLower = dto.email.toLowerCase();
-      const existingUser = await this.prisma.user.findFirst({
-        where: {
-          email: { equals: emailLower, mode: 'insensitive' },
-          NOT: { id },
-        },
-      });
-
-      if (existingUser) {
-        throw new ConflictException('Email already in use');
-      }
-    }
-
     const updatedUser = await this.prisma.user.update({
       where: { id },
       data: {
         ...(dto.name && { name: dto.name }),
-        ...(dto.email && { email: dto.email.toLowerCase() }),
         ...(dto.timezone && { timezone: dto.timezone }),
         ...(dto.mobileNumber !== undefined && { mobileNumber: dto.mobileNumber }),
-        ...(dto.role && { role: dto.role }),
       },
       select: {
         id: true,
@@ -318,5 +302,14 @@ export class UsersService {
     });
 
     return { message: 'Email address updated successfully.' };
+  }
+
+  async deleteAccount(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+
+    await this.prisma.user.delete({ where: { id: userId } });
+    this.logger.log(`Account permanently deleted for user ID: ${userId}`);
+    return { deleted: true, message: 'Account and associated data deleted.' };
   }
 }

@@ -105,7 +105,13 @@ export class CeoScoreCalculator {
     const deepWorkScore = this.deepWorkCalc.calculate(sessions);
     const capabilityScore = this.capabilityCalc.calculate(skillEntries);
     const leadershipScore = this.leadershipCalc.calculate(activities);
-    const disciplineScore = this.disciplineCalc.calculate();
+    const topPriorities = Array.isArray(log.topPriorities) ? log.topPriorities : [];
+    const disciplineScore = this.disciplineCalc.calculate({
+      hasMorningCheckIn: topPriorities.length > 0,
+      activities,
+      completedSessionsCount: sessions.length,
+      skillEntriesCount: skillEntries.length,
+    });
 
     const rawTotal =
       energyScore +

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Patch, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -92,5 +92,12 @@ export class UsersController {
     @Body() dto: VerifyEmailOtpDto,
   ) {
     return this.usersService.verifyChangeEmail(userId, dto.newEmail, dto.code);
+  }
+
+  @Delete('me')
+  @ApiOperation({ summary: 'Permanently delete current user account and data' })
+  @ApiResponse({ status: 200, description: 'Account deleted successfully.' })
+  async deleteAccount(@CurrentUser('id') userId: string) {
+    return this.usersService.deleteAccount(userId);
   }
 }

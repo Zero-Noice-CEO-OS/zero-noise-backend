@@ -63,7 +63,7 @@ export class AuthController {
       {
         httpOnly: true,
         secure: this.isProduction,
-        sameSite: 'lax',
+        sameSite: this.isProduction ? 'none' : 'lax',
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
         path: '/',
       },
@@ -101,7 +101,7 @@ export class AuthController {
       {
         httpOnly: true,
         secure: this.isProduction,
-        sameSite: 'lax',
+        sameSite: this.isProduction ? 'none' : 'lax',
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
         path: '/',
       },
@@ -133,7 +133,7 @@ export class AuthController {
     response.clearCookie(AUTH_CONSTANTS.REFRESH_TOKEN_COOKIE_KEY, {
       httpOnly: true,
       secure: this.isProduction,
-      sameSite: 'lax',
+      sameSite: this.isProduction ? 'none' : 'lax',
       path: '/',
     });
 
@@ -190,6 +190,46 @@ export class AuthController {
     await this.emailService.sendContactAcknowledgement(dto.email, dto.name, dto.subject, ticketId).catch(err => {
       console.error(`Failed to send customer contact acknowledgement: ${err.message}`);
     });
+
+    return { success };
+  }
+
+  @Public()
+  @Post('bug-report')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Submit a bug report' })
+  async submitBugReport(
+    @Body()
+    dto: {
+      category: string;
+      priority: string;
+      description: string;
+      expected: string;
+      actual: string;
+    },
+  ) {
+    if (!dto.description?.trim() || !dto.expected?.trim() || !dto.actual?.trim()) {
+      throw new BadRequestException('Description, expected, and actual behavior are required');
+    }
+
+    const html = `
+      <h2>New Bug Report Submitted</h2>
+      <p><strong>Module Area:</strong> ${dto.category || 'General'}</p>
+      <p><strong>Priority:</strong> ${dto.priority || 'Medium'}</p>
+      <p><strong>Description:</strong></p>
+      <p style="white-space: pre-wrap; background: #F1F5F9; padding: 12px; border-radius: 8px;">${dto.description}</p>
+      <p><strong>Expected Behavior:</strong></p>
+      <p style="white-space: pre-wrap; background: #F1F5F9; padding: 12px; border-radius: 8px;">${dto.expected}</p>
+      <p><strong>Actual Behavior:</strong></p>
+      <p style="white-space: pre-wrap; background: #F1F5F9; padding: 12px; border-radius: 8px;">${dto.actual}</p>
+    `;
+
+    const success = await this.authService.sendRawEmail(
+      'reddytejamaheswar@gmail.com',
+      'Teja Reddy',
+      `[Zero Noise Bug - ${dto.priority || 'Medium'}] ${dto.category || 'General'}`,
+      html,
+    );
 
     return { success };
   }
