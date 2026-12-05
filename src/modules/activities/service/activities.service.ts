@@ -17,6 +17,8 @@ import {
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
 import { ActivityCategory } from '@prisma/client';
+import { ActivityAutoCategorizationService } from './activity-auto-categorization.service';
+import { ACTIVITY_CATEGORY_AUTO } from '../dto/create-activity.dto';
 
 @Injectable()
 export class ActivitiesService {
@@ -25,6 +27,7 @@ export class ActivitiesService {
   constructor(
     private prisma: PrismaService,
     private ceoScoreCalculator: CeoScoreCalculator,
+    private autoCategorizationService: ActivityAutoCategorizationService,
   ) {}
 
   private parseDateString(dateStr: string): Date {
@@ -49,8 +52,47 @@ export class ActivitiesService {
   }
 
   async create(userId: string, dto: CreateActivityDto) {
-    const startedAt = this.parseDateString(dto.startedAt);
-    const endedAt = this.parseDateString(dto.endedAt);
+    // Auto-categorize if category is AUTO or omitted
+    let category: ActivityCategory = dto.category as ActivityCategory;
+    let autoCategorizationMeta: {
+      confidence: number;
+      reason: string;
+      source: 'rule' | 'ai';
+    } | null = null;
+
+    if (dto.category === ACTIVITY_CATEGORY_AUTO) {
+      const result = await this.autoCategorizationService.autoCategorize({
+        title: dto.title,
+      });
+      category = result.category;
+      autoCategorizationMeta = {
+        confidence: result.confidence,
+        reason: result.reason,
+        source: result.source,
+      };
+      this.logger.log(
+        `Auto-categorized activity "${dto.title}" -> ${category} (confidence: ${result.confidence}, source: ${result.source})`,
+      );
+    }
+
+    // Default valueScore if not provided (based on category)
+    const valueScore =
+      dto.valueScore ??
+      (category === 'Waste'
+        ? 1
+        : category === 'Maintain'
+          ? 3
+          : category === 'Lead' || category === 'Learn'
+            ? 4
+            : 5);
+
+    // Default timestamps if not provided
+    const now = new Date();
+    const startedAt = dto.startedAt ? this.parseDateString(dto.startedAt) : now;
+    const duration = dto.durationMinutes;
+    const endedAt = dto.endedAt
+      ? this.parseDateString(dto.endedAt)
+      : new Date(startedAt.getTime() + duration * 60000);
 
     if (endedAt <= startedAt) {
       throw new BadRequestException('End time must be after start time');
@@ -62,9 +104,9 @@ export class ActivitiesService {
       data: {
         userId,
         title: dto.title,
-        category: dto.category,
-        durationMinutes: dto.durationMinutes,
-        valueScore: dto.valueScore,
+        category,
+        durationMinutes: duration,
+        valueScore,
         goalId: dto.goalId || null,
         startedAt,
         endedAt,
@@ -76,7 +118,13 @@ export class ActivitiesService {
     // Trigger CEO Score Recalculation
     await this.ceoScoreCalculator.recalculateDailyScore(userId, startedAt);
 
-    return activity;
+    // Attach auto-categorization metadata if used (for frontend display)
+    return {
+      ...activity,
+      ...(autoCategorizationMeta && {
+        autoCategorization: autoCategorizationMeta,
+      }),
+    };
   }
 
   async update(userId: string, id: string, dto: UpdateActivityDto) {

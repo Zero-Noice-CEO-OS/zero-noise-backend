@@ -19,6 +19,6 @@ import { DeepWorkModule } from '../deep-work/deep-work.module';
     AIFallbackService,
     AIResponseParser,
   ],
-  exports: [AIService],
+  exports: [AIService, GeminiService],
 })
 export class AIModule {}

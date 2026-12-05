@@ -15,6 +15,7 @@ import { GetSkillsQueryDto } from '../dto/get-skills-query.dto';
 import { GetSkillEntriesQueryDto } from '../dto/get-skill-entries-query.dto';
 import { SkillSummaryQueryDto } from '../dto/skill-summary-query.dto';
 import { CapabilityScoreCalculator } from '../../../shared/calculators/capability/capability-score.calculator';
+import { CompoundIndexCalculator } from '../../../shared/calculators/capability/compound-index.calculator';
 import { SkillTrendService } from './skill-trend.service';
 import { SkillStreakService } from './skill-streak.service';
 import { CeoScoreCalculator } from '../../../shared/calculators/ceo-score/ceo-score.calculator';
@@ -31,6 +32,7 @@ export class SkillsService {
   constructor(
     private prisma: PrismaService,
     private capabilityCalculator: CapabilityScoreCalculator,
+    private compoundIndexCalculator: CompoundIndexCalculator,
     private trendService: SkillTrendService,
     private streakService: SkillStreakService,
     private ceoScoreCalculator: CeoScoreCalculator,
@@ -534,6 +536,46 @@ export class SkillsService {
 
     const metrics = await this.metricsService.getSkillMetrics(userId);
 
+    // Compound Index (PRD Section 8: 7-day rolling improvement across priority skills)
+    const today = new Date();
+    const todayOnly = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate(),
+    );
+
+    // Priority skills = active skills whose name matches today's DailyLog.mainSkill,
+    // plus all active skills (the engine treats active skills as priority candidates).
+    const dailyLog = await this.prisma.dailyLog.findUnique({
+      where: { userId_date: { userId, date: todayOnly } },
+      select: { mainSkill: true },
+    });
+    const mainSkillName = dailyLog?.mainSkill;
+
+    const prioritySkills = activeSkills.filter(
+      (s) => mainSkillName === undefined || mainSkillName === null || s.name === mainSkillName,
+    );
+
+    // All entries for priority skills (no date filter — calculator handles windows).
+    const prioritySkillIds = new Set(prioritySkills.map((s) => s.id));
+    const priorityEntries = await this.prisma.skillEntry.findMany({
+      where: {
+        userId,
+        skillId: { in: Array.from(prioritySkillIds) },
+      },
+    });
+
+    const compoundIndex = this.compoundIndexCalculator.calculate({
+      entries: priorityEntries,
+      prioritySkills: prioritySkills.map((s) => ({
+        id: s.id,
+        name: s.name,
+        baselineScore: s.baselineScore,
+        currentScore: s.currentScore,
+      })),
+      today: todayOnly,
+    });
+
     return {
       averageScore: Math.round(averageScore * 100) / 100,
       totalTracked: count,
@@ -541,6 +583,15 @@ export class SkillsService {
       capabilitySummary: {
         currentCapability: Math.round(averageScore * 100) / 100,
         averageCapability: Math.round(averageCapability * 100) / 100,
+      },
+      compoundIndex: {
+        value: compoundIndex.compoundIndex,
+        percentageDelta: compoundIndex.percentageDelta,
+        previous7DayAvg: compoundIndex.previous7DayAvg,
+        current7DayAvg: compoundIndex.current7DayAvg,
+        compoundingStatus: compoundIndex.compoundingStatus,
+        prioritySkillsBreakdown: compoundIndex.prioritySkillsBreakdown,
+        dailyBreakdown: compoundIndex.dailyBreakdown,
       },
       topSkills,
       weakestSkills,

@@ -9,9 +9,15 @@ import {
   Min,
   IsDateString,
   ValidateIf,
+  IsIn,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { ActivityCategory } from '@prisma/client';
+
+/**
+ * Special value to trigger auto-categorization on the backend.
+ */
+export const ACTIVITY_CATEGORY_AUTO = 'AUTO' as const;
 
 export class CreateActivityDto {
   @ApiProperty({ example: 'Writing API specs' })
@@ -19,10 +25,15 @@ export class CreateActivityDto {
   @IsString()
   title!: string;
 
-  @ApiProperty({ enum: ActivityCategory, example: ActivityCategory.Build })
+  @ApiProperty({
+    enum: [...Object.values(ActivityCategory), ACTIVITY_CATEGORY_AUTO],
+    example: ActivityCategory.Build,
+    description:
+      'Activity category. Use "AUTO" to let the backend auto-categorize based on the title.',
+  })
   @IsNotEmpty()
-  @IsEnum(ActivityCategory)
-  category!: ActivityCategory;
+  @IsIn([...Object.values(ActivityCategory), ACTIVITY_CATEGORY_AUTO])
+  category!: ActivityCategory | typeof ACTIVITY_CATEGORY_AUTO;
 
   @ApiProperty({ example: 45, minimum: 1 })
   @IsNotEmpty()
@@ -31,11 +42,11 @@ export class CreateActivityDto {
   durationMinutes!: number;
 
   @ApiProperty({ example: 4, minimum: 1, maximum: 5 })
-  @IsNotEmpty()
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(5)
-  valueScore!: number;
+  valueScore?: number;
 
   @ApiProperty({
     required: false,
@@ -46,13 +57,13 @@ export class CreateActivityDto {
   @IsUUID('4')
   goalId?: string | null;
 
-  @ApiProperty({ example: '2026-07-01T09:00:00.000Z' })
-  @IsNotEmpty()
+  @ApiProperty({ required: false, example: '2026-07-01T09:00:00.000Z' })
+  @IsOptional()
   @IsDateString()
-  startedAt!: string;
+  startedAt?: string;
 
-  @ApiProperty({ example: '2026-07-01T09:45:00.000Z' })
-  @IsNotEmpty()
+  @ApiProperty({ required: false, example: '2026-07-01T09:45:00.000Z' })
+  @IsOptional()
   @IsDateString()
-  endedAt!: string;
+  endedAt?: string;
 }
