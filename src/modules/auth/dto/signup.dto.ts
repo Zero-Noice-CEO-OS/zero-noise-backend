@@ -1,5 +1,5 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class SignupDto {
   @ApiProperty({ example: 'Demo CEO' })
@@ -23,7 +23,8 @@ export class SignupDto {
   @IsString()
   timezone!: string;
 
-  @ApiProperty({ example: 'Founder' })
+  @ApiPropertyOptional({ example: 'Founder', default: 'Founder' })
+  @IsOptional()
   @IsString()
   role?: string;
 }
