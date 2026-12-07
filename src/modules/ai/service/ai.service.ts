@@ -16,6 +16,8 @@ import { buildStrategicPrompt } from '../../../shared/prompts/strategic/strategi
 import { buildChatPrompt } from '../../../shared/prompts/chat/chat.prompt';
 import { AIRequestType } from '@prisma/client';
 
+const STRATEGIC_REQUIRED_DAYS = 30;
+
 @Injectable()
 export class AIService {
   private readonly logger = new Logger(AIService.name);
@@ -197,32 +199,37 @@ export class AIService {
     }
   }
 
-  async getStrategicCoach(userId: string, customQuestion?: string) {
-    this.logger.log(`AI Request Started: Strategic Coach for user ${userId}`);
-    
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { createdAt: true },
+  async getStrategicStatus(userId: string) {
+    const loggedDays = await this.prisma.dailyLog.count({
+      where: { userId, date: { lte: new Date() } },
     });
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-    const daysSinceCreation = Math.ceil((new Date().getTime() - user.createdAt.getTime()) / (1000 * 60 * 60 * 24));
-    if (daysSinceCreation < 30) {
+    return {
+      eligible: loggedDays >= STRATEGIC_REQUIRED_DAYS,
+      loggedDays,
+      requiredDays: STRATEGIC_REQUIRED_DAYS,
+      remainingDays: Math.max(0, STRATEGIC_REQUIRED_DAYS - loggedDays),
+    };
+  }
+
+  async getStrategicCoach(userId: string, customQuestion?: string) {
+    const status = await this.getStrategicStatus(userId);
+    if (!status.eligible) {
       return {
         locked: true,
-        summary: "Strategic coaching unlocks after enough performance history.",
+        status,
+        summary: `Strategic Mode progress: ${status.loggedDays} of ${status.requiredDays} logged days.`,
         strengths: [],
         weaknesses: [],
         recommendations: [],
         priorityActions: [],
-        motivationalMessage: "Unlock long-term habit audits in 30 days.",
+        motivationalMessage: 'Save a Morning Check-in on more days to unlock analysis.',
       };
     }
 
+    this.logger.log(`AI Request Started: Strategic Coach for user ${userId}`);
     await this.checkRateLimit(userId);
     const requestType = AIRequestType.STRATEGIC_COACH;
-    const context = await this.contextService.getStrategicContext(userId);
+    const context = await this.contextService.getStrategicContext(userId, STRATEGIC_REQUIRED_DAYS);
     const prompt = buildStrategicPrompt(context, customQuestion);
 
     try {

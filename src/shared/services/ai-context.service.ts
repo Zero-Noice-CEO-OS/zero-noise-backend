@@ -42,14 +42,21 @@ export class AIContextService {
     return context;
   }
 
-  async getStrategicContext(userId: string) {
-    const [analytics, skillMetrics] = await Promise.all([
+  async getStrategicContext(userId: string, historyDays: number) {
+    const [analytics, skillMetrics, dailyPerformance] = await Promise.all([
       this.dashboardContext.getDashboardAnalytics(userId),
       this.metricsService.getSkillMetrics(userId),
+      this.prisma.dailyLog.findMany({
+        where: { userId, date: { lte: new Date() } },
+        orderBy: { date: 'desc' },
+        take: historyDays,
+        select: { date: true, ceoScore: true, energy: true },
+      }),
     ]);
     return {
       analytics,
       skillMetrics,
+      dailyPerformance: dailyPerformance.reverse(),
     };
   }
 

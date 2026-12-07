@@ -64,6 +64,12 @@ export class AIController {
     return this.aiService.getMonthlyReviewCoach(userId);
   }
 
+  @Get('strategic/status')
+  @ApiOperation({ summary: 'Get Strategic Mode unlock progress' })
+  async getStrategicStatus(@CurrentUser('id') userId: string) {
+    return this.aiService.getStrategicStatus(userId);
+  }
+
   @Post('strategic')
   @ApiOperation({ summary: 'Request strategic guidance advice' })
   @ApiResponse({
