@@ -15,7 +15,12 @@ import { GetSkillsQueryDto } from '../dto/get-skills-query.dto';
 import { GetSkillEntriesQueryDto } from '../dto/get-skill-entries-query.dto';
 import { SkillSummaryQueryDto } from '../dto/skill-summary-query.dto';
 import { CapabilityScoreCalculator } from '../../../shared/calculators/capability/capability-score.calculator';
-import { CompoundIndexCalculator } from '../../../shared/calculators/capability/compound-index.calculator';
+import {
+  CompoundIndexCalculator,
+  getCompoundWindow,
+  PrioritySkill,
+  utcSkillDay,
+} from '../../../shared/calculators/capability/compound-index.calculator';
 import { SkillTrendService } from './skill-trend.service';
 import { SkillStreakService } from './skill-streak.service';
 import { CeoScoreCalculator } from '../../../shared/calculators/ceo-score/ceo-score.calculator';
@@ -44,7 +49,7 @@ export class SkillsService {
     if (isNaN(parsed.getTime())) {
       throw new BadRequestException('Invalid date format');
     }
-    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    return utcSkillDay(parsed);
   }
 
   private validateAttributes(dto: {
@@ -177,13 +182,7 @@ export class SkillsService {
 
   async createEntry(userId: string, skillId: string, dto: CreateSkillEntryDto) {
     const date = this.parseDate(dto.date);
-    const today = new Date();
-    const todayOnly = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate(),
-    );
-    if (date > todayOnly) {
+    if (date > utcSkillDay(new Date())) {
       throw new BadRequestException('Date cannot be in the future');
     }
 
@@ -260,13 +259,7 @@ export class SkillsService {
     }
 
     const date = dto.date ? this.parseDate(dto.date) : entry.date;
-    const today = new Date();
-    const todayOnly = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate(),
-    );
-    if (date > todayOnly) {
+    if (date > utcSkillDay(new Date())) {
       throw new BadRequestException('Date cannot be in the future');
     }
 
@@ -437,6 +430,33 @@ export class SkillsService {
     return createPaginatedResponse(data, total, page, limit);
   }
 
+  async getCompoundIndex(userId: string, skills?: PrioritySkill[], now = new Date()) {
+    const { today, start } = getCompoundWindow(now);
+    const dates = { gte: start, lte: today };
+    const [activeSkills, checkIns] = await Promise.all([
+      skills ?? this.prisma.skill.findMany({
+        where: { userId, archived: false },
+        select: { id: true, name: true, baselineScore: true },
+      }),
+      this.prisma.dailyLog.findMany({
+        where: { userId, date: dates, mainSkill: { not: null } },
+        select: { mainSkill: true },
+      }),
+    ]);
+
+    // Use the same set of recently prioritized skills in both windows.
+    const focusNames = new Set(checkIns.map(({ mainSkill }) => mainSkill?.trim().toLowerCase()));
+    const focusedSkills = activeSkills.filter((skill) => focusNames.has(skill.name.trim().toLowerCase()));
+    const prioritySkills = focusedSkills.length ? focusedSkills : activeSkills;
+    const entries = prioritySkills.length ? await this.prisma.skillEntry.findMany({
+      where: { userId, date: dates, skillId: { in: prioritySkills.map(({ id }) => id) } },
+    }) : [];
+    const { compoundIndex: value, ...details } = this.compoundIndexCalculator.calculate({
+      entries, prioritySkills, today,
+    });
+    return { value, ...details };
+  }
+
   async getSummary(userId: string, query: SkillSummaryQueryDto) {
     const from = new Date(query.from);
     const to = new Date(query.to);
@@ -536,45 +556,7 @@ export class SkillsService {
 
     const metrics = await this.metricsService.getSkillMetrics(userId);
 
-    // Compound Index (PRD Section 8: 7-day rolling improvement across priority skills)
-    const today = new Date();
-    const todayOnly = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate(),
-    );
-
-    // Priority skills = active skills whose name matches today's DailyLog.mainSkill,
-    // plus all active skills (the engine treats active skills as priority candidates).
-    const dailyLog = await this.prisma.dailyLog.findUnique({
-      where: { userId_date: { userId, date: todayOnly } },
-      select: { mainSkill: true },
-    });
-    const mainSkillName = dailyLog?.mainSkill;
-
-    const prioritySkills = activeSkills.filter(
-      (s) => mainSkillName === undefined || mainSkillName === null || s.name === mainSkillName,
-    );
-
-    // All entries for priority skills (no date filter — calculator handles windows).
-    const prioritySkillIds = new Set(prioritySkills.map((s) => s.id));
-    const priorityEntries = await this.prisma.skillEntry.findMany({
-      where: {
-        userId,
-        skillId: { in: Array.from(prioritySkillIds) },
-      },
-    });
-
-    const compoundIndex = this.compoundIndexCalculator.calculate({
-      entries: priorityEntries,
-      prioritySkills: prioritySkills.map((s) => ({
-        id: s.id,
-        name: s.name,
-        baselineScore: s.baselineScore,
-        currentScore: s.currentScore,
-      })),
-      today: todayOnly,
-    });
+    const compoundIndex = await this.getCompoundIndex(userId, activeSkills, today);
 
     return {
       averageScore: Math.round(averageScore * 100) / 100,
@@ -584,15 +566,7 @@ export class SkillsService {
         currentCapability: Math.round(averageScore * 100) / 100,
         averageCapability: Math.round(averageCapability * 100) / 100,
       },
-      compoundIndex: {
-        value: compoundIndex.compoundIndex,
-        percentageDelta: compoundIndex.percentageDelta,
-        previous7DayAvg: compoundIndex.previous7DayAvg,
-        current7DayAvg: compoundIndex.current7DayAvg,
-        compoundingStatus: compoundIndex.compoundingStatus,
-        prioritySkillsBreakdown: compoundIndex.prioritySkillsBreakdown,
-        dailyBreakdown: compoundIndex.dailyBreakdown,
-      },
+      compoundIndex,
       topSkills,
       weakestSkills,
       practiceFrequency: entries.length,

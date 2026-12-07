@@ -1,4 +1,5 @@
 import { CompoundIndexCalculator } from './compound-index.calculator';
+import { CapabilityScoreCalculator } from './capability-score.calculator';
 
 /**
  * Helper: create a SkillEntryLike for a given date (YYYY-MM-DD) and scores.
@@ -6,7 +7,7 @@ import { CompoundIndexCalculator } from './compound-index.calculator';
  */
 function entry(
   skillId: string,
-  date: string,
+  date: Date | string,
   scores: Partial<{
     speed: number;
     quality: number;
@@ -33,7 +34,7 @@ function skill(id: string, name: string, baselineScore = 5.0, currentScore = 5.0
 }
 
 describe('CompoundIndexCalculator', () => {
-  const calc = new CompoundIndexCalculator();
+  const calc = new CompoundIndexCalculator(new CapabilityScoreCalculator());
   const today = new Date('2026-12-05T10:00:00Z');
 
   // Window dates relative to today (2026-12-05):
@@ -153,6 +154,7 @@ describe('CompoundIndexCalculator', () => {
       const result = calc.calculate({ entries: currEntries, prioritySkills: [s], today });
 
       expect(result.compoundingStatus).toBe('Compounding');
+      expect(result.comparisonSource).toBe('baseline');
       const breakdown = result.prioritySkillsBreakdown[0];
       expect(breakdown.usedBaselineFallback).toBe(true);
       expect(breakdown.entriesInPreviousWindow).toBe(0);
@@ -179,7 +181,7 @@ describe('CompoundIndexCalculator', () => {
       expect(breakdown.current7DayAvg).toBe(baseline);
       // Within noise band -> Flat
       expect(result.compoundingStatus).toBe('Flat');
-      expect(Math.abs(result.compoundIndex)).toBeLessThanOrEqual(0.5);
+      expect(result.compoundIndex).toBe(0);
     });
   });
 
@@ -199,8 +201,8 @@ describe('CompoundIndexCalculator', () => {
       expect(breakdown.current7DayAvg).toBe(0);
       expect(breakdown.entriesInCurrentWindow).toBe(0);
       expect(breakdown.entriesInPreviousWindow).toBe(0);
-      expect(breakdown.usedBaselineFallback).toBe(true);
-      // No current data -> percentageDelta stays 0 even with baseline fallback
+      expect(breakdown.usedBaselineFallback).toBe(false);
+      expect(result.hasCurrentEntries).toBe(false);
       expect(result.compoundIndex).toBe(0);
     });
 
@@ -228,11 +230,11 @@ describe('CompoundIndexCalculator', () => {
 
       const result = calc.calculate({ entries: prevEntries, prioritySkills: [s], today });
 
-      // Current window empty -> current avg 0, previous avg from entries (~8)
       expect(result.current7DayAvg).toBe(0);
-      expect(result.previous7DayAvg).toBeGreaterThan(0);
-      expect(result.compoundingStatus).toBe('Regressing');
-      expect(result.compoundIndex).toBeLessThan(0);
+      expect(result.previous7DayAvg).toBe(8);
+      expect(result.hasCurrentEntries).toBe(false);
+      expect(result.compoundingStatus).toBe('Flat');
+      expect(result.compoundIndex).toBe(0);
     });
 
     it('handles entries outside both windows (ignored)', () => {
@@ -266,6 +268,7 @@ describe('CompoundIndexCalculator', () => {
       // Only priority skill counted -> current avg should be high (~8.5)
       expect(result.current7DayAvg).toBeGreaterThan(8);
       expect(result.prioritySkillsBreakdown).toHaveLength(1);
+      expect(result.dailyBreakdown.every(({ score }) => score === 9)).toBe(true);
     });
 
     it('accepts Date objects for entry dates', () => {
@@ -274,6 +277,66 @@ describe('CompoundIndexCalculator', () => {
       const dateObjs = currentWindowDates.map((d) => entry(skillId, new Date(d + 'T08:00:00Z')));
       const result = calc.calculate({ entries: dateObjs, prioritySkills: [s], today });
       expect(result.current7DayAvg).toBeGreaterThan(0);
+    });
+
+    it('weights priority skills equally and compares the same observed skills', () => {
+      const entries = [
+        entry('a', '2026-11-28', { speed: 5 }),
+        ...currentWindowDates.map((date) => entry('a', date)),
+        entry('b', '2026-12-05', {
+          speed: 9, quality: 9, consistency: 9, retention: 9, application: 9,
+        }),
+        entry('c', '2026-11-28'),
+      ];
+      const result = calc.calculate({
+        entries,
+        prioritySkills: [skill('a', 'Reading'), skill('b', 'Writing', 3), skill('c', 'Planning')],
+        today,
+      });
+      expect(result).toMatchObject({
+        current7DayAvg: 7, previous7DayAvg: 4, delta: 3, percentageDelta: 75,
+        comparisonSource: 'mixed', compoundingStatus: 'Compounding',
+      });
+      expect(result.dailyBreakdown[6].score).toBe(7);
+    });
+
+    it('combines entries from the same day and leaves unlogged dates blank', () => {
+      const result = calc.calculate({
+        entries: [
+          entry('a', '2026-11-21', { speed: 1 }),
+          entry('a', '2026-11-22'),
+          entry('a', '2026-11-29T00:00:00Z', { speed: 1 }),
+          entry('a', '2026-11-29T20:00:00Z', { speed: 1 }),
+          entry('a', '2026-12-05T23:59:59Z', { speed: 9 }),
+          entry('a', '2026-12-06'),
+        ],
+        prioritySkills: [skill('a', 'Reading')],
+        today,
+      });
+      expect(result).toMatchObject({ current7DayAvg: 5, previous7DayAvg: 5, compoundingStatus: 'Flat' });
+      expect(result.dailyBreakdown.map(({ score }) => score)).toEqual([4.4, null, null, null, null, null, 5.6]);
+      expect(result.prioritySkillsBreakdown[0]).toMatchObject({
+        entriesInCurrentWindow: 3, entriesInPreviousWindow: 1,
+      });
+    });
+
+    it('reports a point gain when the starting score is zero', () => {
+      const result = calc.calculate({
+        entries: [entry('a', '2026-12-05')],
+        prioritySkills: [skill('a', 'Reading', 0)],
+        today,
+      });
+      expect(result).toMatchObject({
+        delta: 5, percentageDelta: null, compoundingStatus: 'Compounding',
+      });
+    });
+
+    it('returns a neutral result when there are no priority skills', () => {
+      expect(calc.calculate({ entries: [entry('other', '2026-12-05')], prioritySkills: [], today }))
+        .toMatchObject({
+          percentageDelta: 0, compoundingStatus: 'Flat', comparisonSource: null,
+          prioritySkillsBreakdown: [], hasCurrentEntries: false,
+        });
     });
   });
 });

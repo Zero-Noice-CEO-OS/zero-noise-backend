@@ -3,7 +3,7 @@ import { DashboardContextService } from './dashboard-context.service';
 import { ReviewContextService } from './review-context.service';
 import { ProductivityMetricsService } from './productivity-metrics.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CompoundIndexCalculator } from '../calculators/capability/compound-index.calculator';
+import { SkillsService } from '../../modules/skills/service/skills.service';
 
 @Injectable()
 export class AnalyticsContextService {
@@ -12,7 +12,7 @@ export class AnalyticsContextService {
     private dashboardContext: DashboardContextService,
     private reviewContext: ReviewContextService,
     private metricsService: ProductivityMetricsService,
-    private compoundIndexCalculator: CompoundIndexCalculator,
+    private skillsService: SkillsService,
   ) {}
 
   async getDailyAnalytics(userId: string) {
@@ -136,60 +136,11 @@ export class AnalyticsContextService {
   }
 
   async getSkillAnalytics(userId: string) {
-    const metrics = await this.metricsService.getSkillMetrics(userId);
-
-    // Compound Index for skill analytics endpoint.
-    const today = new Date();
-    const todayOnly = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate(),
-    );
-    const dailyLog = await this.prisma.dailyLog.findUnique({
-      where: { userId_date: { userId, date: todayOnly } },
-      select: { mainSkill: true },
-    });
-    const mainSkillName = dailyLog?.mainSkill;
-
-    const activeSkills = await this.prisma.skill.findMany({
-      where: { userId, archived: false },
-    });
-    const prioritySkills = activeSkills.filter(
-      (s) => mainSkillName === undefined || mainSkillName === null || s.name === mainSkillName,
-    );
-    const prioritySkillIds = new Set(prioritySkills.map((s) => s.id));
-    const priorityEntries = prioritySkillIds.size > 0
-      ? await this.prisma.skillEntry.findMany({
-          where: {
-            userId,
-            skillId: { in: Array.from(prioritySkillIds) },
-          },
-        })
-      : [];
-
-    const compoundIndex = this.compoundIndexCalculator.calculate({
-      entries: priorityEntries,
-      prioritySkills: prioritySkills.map((s) => ({
-        id: s.id,
-        name: s.name,
-        baselineScore: s.baselineScore,
-        currentScore: s.currentScore,
-      })),
-      today: todayOnly,
-    });
-
-    return {
-      ...metrics,
-      compoundIndex: {
-        value: compoundIndex.compoundIndex,
-        percentageDelta: compoundIndex.percentageDelta,
-        previous7DayAvg: compoundIndex.previous7DayAvg,
-        current7DayAvg: compoundIndex.current7DayAvg,
-        compoundingStatus: compoundIndex.compoundingStatus,
-        prioritySkillsBreakdown: compoundIndex.prioritySkillsBreakdown,
-        dailyBreakdown: compoundIndex.dailyBreakdown,
-      },
-    };
+    const [metrics, compoundIndex] = await Promise.all([
+      this.metricsService.getSkillMetrics(userId),
+      this.skillsService.getCompoundIndex(userId),
+    ]);
+    return { ...metrics, compoundIndex };
   }
 
   async getDeepWorkAnalytics(userId: string) {

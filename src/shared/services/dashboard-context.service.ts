@@ -5,7 +5,7 @@ import { ReviewContextService } from './review-context.service';
 import { DeepWorkAnalyticsService } from '../../modules/deep-work/service/deep-work-analytics.service';
 import { StreakService } from '../../modules/deep-work/service/streak.service';
 import { SkillStreakService } from '../../modules/skills/service/skill-streak.service';
-import { CompoundIndexCalculator } from '../calculators/capability/compound-index.calculator';
+import { SkillsService } from '../../modules/skills/service/skills.service';
 
 @Injectable()
 export class DashboardContextService {
@@ -16,7 +16,7 @@ export class DashboardContextService {
     private deepWorkAnalyticsService: DeepWorkAnalyticsService,
     private deepWorkStreakService: StreakService,
     private skillStreakService: SkillStreakService,
-    private compoundIndexCalculator: CompoundIndexCalculator,
+    private skillsService: SkillsService,
   ) {}
 
   async getDashboardSummary(userId: string) {
@@ -37,7 +37,7 @@ export class DashboardContextService {
       skillMetrics,
       latestReview,
       dwStreak,
-      activeSkills,
+      compoundIndex,
     ] = await Promise.all([
       this.prisma.dailyLog.findUnique({
         where: { userId_date: { userId, date: startOfToday } },
@@ -64,39 +64,12 @@ export class DashboardContextService {
         orderBy: { date: 'desc' },
       }),
       this.deepWorkStreakService.calculateCurrentStreak(userId),
-      this.prisma.skill.findMany({
-        where: { userId, archived: false },
-      }),
+      this.skillsService.getCompoundIndex(userId, undefined, today),
     ]);
 
     const hasCheckIn = !!dailyLog;
     const hasActivity = activities.length > 0 || deepWorkSessions.length > 0;
     const aiReady = hasCheckIn && hasActivity;
-
-    // Compound Index for dashboard capability card.
-    const mainSkillName = dailyLog?.mainSkill;
-    const prioritySkills = activeSkills.filter(
-      (s) => mainSkillName === undefined || mainSkillName === null || s.name === mainSkillName,
-    );
-    const prioritySkillIds = new Set(prioritySkills.map((s) => s.id));
-    const priorityEntries = prioritySkillIds.size > 0
-      ? await this.prisma.skillEntry.findMany({
-          where: {
-            userId,
-            skillId: { in: Array.from(prioritySkillIds) },
-          },
-        })
-      : [];
-    const compoundIndex = this.compoundIndexCalculator.calculate({
-      entries: priorityEntries,
-      prioritySkills: prioritySkills.map((s) => ({
-        id: s.id,
-        name: s.name,
-        baselineScore: s.baselineScore,
-        currentScore: s.currentScore,
-      })),
-      today: startOfToday,
-    });
 
     return {
       currentCeoScore: dailyLog?.ceoScore ?? 0,
@@ -109,14 +82,7 @@ export class DashboardContextService {
       currentStreak: dwStreak,
       latestReview,
       aiReady,
-      compoundIndex: {
-        value: compoundIndex.compoundIndex,
-        percentageDelta: compoundIndex.percentageDelta,
-        previous7DayAvg: compoundIndex.previous7DayAvg,
-        current7DayAvg: compoundIndex.current7DayAvg,
-        compoundingStatus: compoundIndex.compoundingStatus,
-        dailyBreakdown: compoundIndex.dailyBreakdown,
-      },
+      compoundIndex,
     };
   }
 
