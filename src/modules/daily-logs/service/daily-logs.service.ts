@@ -44,6 +44,12 @@ export class DailyLogsService {
       throw new BadRequestException('Date cannot be in the future');
     }
 
+    const dateForReading = new Date(new Date(dto.date).toISOString().slice(0, 10) + 'T00:00:00Z');
+    const reading = dto.energy == null ? await this.prisma.wearableReading.findUnique({
+      where: { userId_date: { userId, date: dateForReading } },
+      select: { energy: true },
+    }) : null;
+    const energy = dto.energy ?? reading?.energy;
     const log = await this.prisma.dailyLog.upsert({
       where: {
         userId_date: {
@@ -52,7 +58,7 @@ export class DailyLogsService {
         },
       },
       update: {
-        energy: dto.energy,
+        energy,
         topPriorities: dto.topPriorities,
         mainSkill: dto.mainSkill,
         risks: dto.risks ?? null,
@@ -60,7 +66,7 @@ export class DailyLogsService {
       create: {
         userId,
         date: logDateOnly,
-        energy: dto.energy,
+        energy: energy ?? 5,
         topPriorities: dto.topPriorities,
         mainSkill: dto.mainSkill,
         risks: dto.risks ?? null,

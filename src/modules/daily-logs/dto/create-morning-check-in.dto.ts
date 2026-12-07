@@ -17,12 +17,12 @@ export class CreateMorningCheckInDto {
   @IsDateString()
   date!: string;
 
-  @ApiProperty({ example: 8, minimum: 1, maximum: 10 })
-  @IsNotEmpty()
+  @ApiProperty({ example: 8, minimum: 1, maximum: 10, required: false })
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(10)
-  energy!: number;
+  energy?: number;
 
   @ApiProperty({
     example: ['Priority 1', 'Priority 2', 'Priority 3'],

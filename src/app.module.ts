@@ -22,6 +22,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { BlogModule } from './modules/blog/blog.module';
+import { V2Module } from './modules/v2/v2.module';
 
 @Module({
   imports: [
@@ -45,6 +46,10 @@ import { BlogModule } from './modules/blog/blog.module';
     // Global Logging (Pino)
     LoggerModule.forRoot({
       pinoHttp: {
+        autoLogging: {
+          ignore: (request) => request.method === 'GET' &&
+            !!request.url?.startsWith('/api/v1/v2/whatsapp/webhook'),
+        },
         transport:
           process.env.NODE_ENV !== 'production'
             ? {
@@ -76,6 +81,7 @@ import { BlogModule } from './modules/blog/blog.module';
     AnalyticsModule,
     JobsModule,
     BlogModule,
+    V2Module,
   ],
   providers: [
     {
