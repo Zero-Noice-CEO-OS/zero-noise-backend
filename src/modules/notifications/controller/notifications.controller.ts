@@ -5,9 +5,10 @@ import {
   Param,
   Patch,
   Post,
+  Delete,
+  Sse,
   Query,
   UseGuards,
-  UnauthorizedException,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -20,13 +21,39 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { NotificationDispatcherService } from '../service/notification-dispatcher.service';
 import { NotificationQueryDto } from '../dto/notification-query.dto';
 import { SendTestNotificationDto } from '../dto/send-test-notification.dto';
+import { NotificationTemplateKey } from '../dto/create-notification.dto';
+import { BrowserPushSubscriptionDto, PushEndpointDto, PushStatusDto } from '../dto/browser-push.dto';
+import { PushProvider } from '../providers/push.provider';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly dispatcher: NotificationDispatcherService) {}
+  constructor(
+    private readonly dispatcher: NotificationDispatcherService,
+    private readonly push: PushProvider,
+  ) {}
+
+  @Sse('events')
+  events(@CurrentUser('id') userId: string) {
+    return this.dispatcher.eventsForUser(userId);
+  }
+
+  @Post('push/status')
+  pushStatus(@CurrentUser('id') userId: string, @Body() dto?: PushStatusDto) {
+    return this.push.status(userId, dto?.endpoint);
+  }
+
+  @Post('push')
+  subscribeToPush(@CurrentUser('id') userId: string, @Body() dto: BrowserPushSubscriptionDto) {
+    return this.push.subscribe(userId, dto);
+  }
+
+  @Delete('push')
+  unsubscribeFromPush(@CurrentUser('id') userId: string, @Body() dto: PushEndpointDto) {
+    return this.push.unsubscribe(userId, dto.endpoint);
+  }
 
   @Get('unread-count')
   @ApiOperation({ summary: 'Get total count of unread notifications' })
@@ -46,7 +73,7 @@ export class NotificationsController {
 
   @Post('test')
   @ApiOperation({
-    summary: 'Generate a test notification (Development / Admin only)',
+    summary: 'Send a test notification to the authenticated user',
   })
   @ApiResponse({
     status: 201,
@@ -54,17 +81,9 @@ export class NotificationsController {
   })
   async sendTestNotification(
     @CurrentUser('id') userId: string,
-    @CurrentUser('email') email: string,
-    @Body() dto: SendTestNotificationDto,
+    @Body() dto?: SendTestNotificationDto,
   ) {
-    // Basic Admin/Dev guard - allow if email is admin or environment is development
-    if (process.env.NODE_ENV !== 'development' && !email.includes('admin')) {
-      throw new UnauthorizedException(
-        'Test endpoint is restricted to development or admin accounts',
-      );
-    }
-
-    const testPayloadMap: Record<string, Record<string, any>> = {
+    const testPayloadMap: Record<NotificationTemplateKey, Record<string, string>> = {
       GoalCompleted: { goalTitle: 'Double Q3 Build share metrics' },
       GoalAtRisk: {
         goalTitle: 'Complete Backend API design',
@@ -74,19 +93,13 @@ export class NotificationsController {
       ReviewReady: { reviewType: 'Weekly' },
       AIInsight: { insightTopic: 'Optimize Learn activity allocations' },
       Generic: {
-        title: 'Test Dispatcher Generic Alert',
-        body: 'The dispatch event has triggered successfully.',
+        title: 'Test notification',
+        body: 'Your notification bell is working.',
       },
     };
 
-    const payload = testPayloadMap[dto.templateKey] || testPayloadMap.Generic;
-    const success = await this.dispatcher.dispatch(
-      userId,
-      dto.templateKey,
-      payload,
-    );
-
-    return { success };
+    const templateKey = dto?.templateKey ?? NotificationTemplateKey.Generic;
+    return this.dispatcher.sendTest(userId, templateKey, testPayloadMap[templateKey]);
   }
 
   @Get()

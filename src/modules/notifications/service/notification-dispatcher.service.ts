@@ -3,7 +3,9 @@ import {
   Logger,
   ForbiddenException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { filter, map, merge, Subject, takeUntil, timer } from 'rxjs';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { InAppProvider } from '../providers/in-app.provider';
 import { EmailProvider } from '../providers/email.provider';
@@ -23,6 +25,7 @@ import { NotificationQueryDto } from '../dto/notification-query.dto';
 @Injectable()
 export class NotificationDispatcherService {
   private readonly logger = new Logger(NotificationDispatcherService.name);
+  private readonly changes = new Subject<string>();
 
   constructor(
     private prisma: PrismaService,
@@ -30,6 +33,23 @@ export class NotificationDispatcherService {
     private emailProvider: EmailProvider,
     private pushProvider: PushProvider,
   ) {}
+
+  eventsForUser(userId: string) {
+    return merge(
+      this.changes.pipe(filter((id) => id === userId)),
+      timer(0, 25_000),
+    ).pipe(map(() => ({ data: 'refresh' })), takeUntil(timer(60_000)));
+  }
+
+  async sendTest(userId: string, templateKey: string, data: Record<string, string>) {
+    const { title, body, category } = this.renderTemplate(templateKey, data);
+    if (!await this.inAppProvider.deliver(userId, category, title, body)) {
+      throw new ServiceUnavailableException('Could not create the test notification. Try again.');
+    }
+    this.changes.next(userId);
+    void this.pushProvider.deliver(userId, 'Test notification', 'Browser push reminders are working.', 'test-notification');
+    return { success: true };
+  }
 
   private renderTemplate(templateKey: string, data: Record<string, any>) {
     switch (templateKey) {
@@ -43,9 +63,10 @@ export class NotificationDispatcherService {
           reason: String(data.reason || ''),
         });
       case 'DeepWorkReminder':
-        return renderDeepWorkReminderTemplate({
+        const deepWork = renderDeepWorkReminderTemplate({
           scheduledTime: String(data.scheduledTime || ''),
         });
+        return { ...deepWork, body: String(data.body || deepWork.body) };
       case 'ReviewReady':
         return renderReviewReadyTemplate({
           reviewType: String(data.reviewType || ''),
@@ -54,6 +75,12 @@ export class NotificationDispatcherService {
         return renderAiInsightTemplate({
           insightTopic: String(data.insightTopic || ''),
         });
+      case 'MorningReminder':
+      case 'EveningReminder':
+        return {
+          ...renderGenericTemplate({ title: String(data.title), body: String(data.body) }),
+          category: 'Reminder',
+        };
       default:
         return renderGenericTemplate({
           title: String(data.title || 'Notification'),
@@ -66,6 +93,7 @@ export class NotificationDispatcherService {
     userId: string,
     templateKey: string,
     data: Record<string, any>,
+    deliveryKey?: string,
   ): Promise<boolean> {
     const rendered = this.renderTemplate(templateKey, data);
     const { title, body, category } = rendered;
@@ -74,22 +102,21 @@ export class NotificationDispatcherService {
       `Notification Created: template=${templateKey} user=${userId}`,
     );
 
-    // Respect preferences from database
-    let pref = await this.prisma.notificationPreference.findFirst({
-      where: { userId },
-    });
-    if (!pref) {
-      pref = await this.prisma.notificationPreference.create({
-        data: { userId },
-      });
-    }
-
-    let isEnabled = true;
-    if (category === 'Goal') isEnabled = pref.goalReminder;
-    else if (category === 'DeepWork') isEnabled = pref.deepWorkReminder;
-    else if (category === 'Review') isEnabled = pref.weeklyReminder;
-    else if (category === 'AI') isEnabled = pref.weeklyReminder;
-    else if (category === 'Reminder') isEnabled = pref.eveningReminder;
+    const [pref, workspace] = await Promise.all([
+      this.prisma.notificationPreference.findFirst({ where: { userId } }),
+      this.prisma.userPreference.findUnique({ where: { userId } }),
+    ]);
+    const isReminder = category === 'DeepWork' || category === 'Reminder';
+    const categoryEnabled = {
+      Goal: pref?.goalReminder,
+      DeepWork: pref?.deepWorkReminder,
+      Review: pref?.weeklyReminder,
+      AI: pref?.weeklyReminder,
+      Reminder: templateKey === 'MorningReminder' ? pref?.morningReminder : pref?.eveningReminder,
+    }[category as 'Goal' | 'DeepWork' | 'Review' | 'AI' | 'Reminder'];
+    const isEnabled = categoryEnabled !== false && (isReminder
+      ? workspace?.reminderEnabled !== false
+      : workspace?.notificationEnabled !== false && (category !== 'AI' || workspace?.aiEnabled !== false));
 
     if (!isEnabled) {
       this.logger.log(
@@ -98,18 +125,14 @@ export class NotificationDispatcherService {
       return false;
     }
 
-    // Parallel multi-channel delivery
-    const deliveryResults = await Promise.all([
-      this.inAppProvider.deliver(userId, category, title, body),
-      this.emailProvider.deliver(userId, category, title, body),
-      this.pushProvider.deliver(userId, category, title, body),
-    ]);
-
-    const success = deliveryResults[0]; // In-app determines success
+    const success = await this.inAppProvider.deliver(userId, category, title, body, deliveryKey);
     if (success) {
+      this.changes.next(userId);
+      await Promise.all([
+        this.emailProvider.deliver(userId, category, title, body),
+        isReminder && deliveryKey ? this.pushProvider.deliver(userId, title, body, deliveryKey) : undefined,
+      ]);
       this.logger.log(`Notification Delivered: ${title} to user ${userId}`);
-    } else {
-      this.logger.error(`Notification Failed: ${title} for user ${userId}`);
     }
 
     return success;

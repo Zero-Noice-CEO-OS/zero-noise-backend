@@ -45,6 +45,9 @@ export class JobsController {
       case 'morningreminder':
         await this.jobsService.runMorningReminder();
         break;
+      case 'eveningreminder':
+        await this.jobsService.runEveningReminder();
+        break;
       case 'dailyreview':
         await this.jobsService.runDailyReview();
         break;

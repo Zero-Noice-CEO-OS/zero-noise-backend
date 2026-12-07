@@ -5,6 +5,31 @@ import { ReviewsService } from '../../reviews/service/reviews.service';
 import { AIService } from '../../ai/service/ai.service';
 import { ReviewType } from '@prisma/client';
 
+type ReminderKind = 'morning' | 'evening' | 'deep-work';
+
+function localReminderTime(now: Date, timeZone: string) {
+  const options: Intl.DateTimeFormatOptions = {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  };
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', options);
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: 'UTC' });
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(now).map(({ type, value }) => [type, value]));
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+  };
+}
+
 @Injectable()
 export class JobsService {
   private readonly logger = new Logger(JobsService.name);
@@ -50,41 +75,52 @@ export class JobsService {
     }
   }
 
-  // 1. Morning Reminder Job
   async runMorningReminder() {
-    await this.runWithRetry('MorningReminderJob', async () => {
-      const now = new Date();
+    return this.runScheduledReminders(['morning']);
+  }
+
+  async runEveningReminder() {
+    return this.runScheduledReminders(['evening']);
+  }
+
+  async runScheduledReminders(kinds: ReminderKind[] = ['morning', 'evening', 'deep-work'], now = new Date()) {
+    await this.runWithRetry('ScheduledRemindersJob', async () => {
       const users = await this.prisma.user.findMany({
-        select: { id: true, timezone: true },
+        select: { id: true, timezone: true, userPreference: { select: { dayStart: true, reminderEnabled: true } } },
       });
 
       for (const user of users) {
-        const formatter = new Intl.DateTimeFormat('en-US', {
-          timeZone: user.timezone || 'UTC',
-          hour: 'numeric',
-          hour12: false,
-        });
-        const localHour = parseInt(formatter.format(now), 10);
-
-        if (localHour === 8) {
-          const startOfToday = new Date(
-            now.getFullYear(),
-            now.getMonth(),
-            now.getDate(),
-          );
-          const count = await this.prisma.notification.count({
-            where: {
-              userId: user.id,
+        if (user.userPreference?.reminderEnabled === false) continue;
+        const local = localReminderTime(now, user.timezone || 'UTC');
+        const dayStart = user.userPreference?.dayStart ?? '09:00';
+        const [hour, minute] = dayStart.split(':').map(Number);
+        const schedule = {
+          morning: {
+            at: 8 * 60, template: 'MorningReminder', data: {
               title: 'Morning Check-in Reminder 🧠',
-              createdAt: { gte: startOfToday },
+              body: 'Complete your morning check-in and set your priorities for today.',
             },
-          });
-
-          if (count === 0) {
-            await this.dispatcher.dispatch(user.id, 'Generic', {
-              title: 'Morning Check-in Reminder 🧠',
-              body: 'Ready for today? Complete your morning check-in alignment.',
-            });
+          },
+          evening: {
+            at: 21 * 60, template: 'EveningReminder', data: {
+              title: 'Evening Review Reminder',
+              body: 'Take a moment to record your wins and reflect on your day.',
+            },
+          },
+          'deep-work': {
+            at: hour * 60 + minute, template: 'DeepWorkReminder', data: {
+              body: 'Your workday has started. Set aside time for a focused work block.',
+            },
+          },
+        };
+        for (const kind of kinds) {
+          const { at, template, data } = schedule[kind];
+          const elapsed = (local.minutes - at + 1440) % 1440;
+          if (elapsed < 15) {
+            const scheduledDate = local.minutes < at
+              ? localReminderTime(new Date(now.getTime() - elapsed * 60_000), user.timezone || 'UTC').date
+              : local.date;
+            await this.dispatcher.dispatch(user.id, template, data, `${user.id}:${kind}:${scheduledDate}`);
           }
         }
       }
@@ -248,17 +284,8 @@ export class JobsService {
     });
   }
 
-  // 6. Deep Work Reminder Job
   async runDeepWorkReminder() {
-    await this.runWithRetry('DeepWorkReminderJob', async () => {
-      // Stub check - dispatch generic hourly alert
-      const users = await this.prisma.user.findMany({ select: { id: true } });
-      for (const user of users) {
-        await this.dispatcher.dispatch(user.id, 'DeepWorkReminder', {
-          scheduledTime: 'the upcoming hour',
-        });
-      }
-    });
+    return this.runScheduledReminders(['deep-work']);
   }
 
   // 7. AI Insight Generation Job

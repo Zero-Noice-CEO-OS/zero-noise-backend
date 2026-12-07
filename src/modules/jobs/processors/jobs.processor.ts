@@ -12,12 +12,15 @@ export class JobsProcessor {
   async handleHourlyChecks() {
     this.logger.log('Executing hourly schedule checks...');
     await Promise.all([
-      this.jobsService.runMorningReminder(),
       this.jobsService.runDailyReview(),
       this.jobsService.runWeeklyReview(),
       this.jobsService.runMonthlyReview(),
-      this.jobsService.runDeepWorkReminder(),
     ]);
+  }
+
+  @Cron('*/15 * * * *', { waitForCompletion: true })
+  async handleReminders() {
+    await this.jobsService.runScheduledReminders();
   }
 
   @Cron('0 6 * * *')

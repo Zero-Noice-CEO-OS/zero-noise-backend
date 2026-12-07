@@ -27,6 +27,7 @@ model User {
   goals                   Goal[]
   notifications           Notification[]
   notificationPreferences NotificationPreference[]
+  pushSubscriptions       BrowserPushSubscription[]
   refreshTokens           RefreshToken[]
   reviews                 Review[]
   skills                  Skill[]
@@ -473,9 +474,20 @@ model Notification {
   status    NotificationStatus @default(UNREAD)
   readAt    DateTime?
   createdAt DateTime           @default(now())
+  deliveryKey String?          @unique
   user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, status])
+}
+
+model BrowserPushSubscription {
+  endpoint  String @id
+  userId    String @db.Uuid
+  p256dh    String
+  auth      String
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model NotificationPreference {
