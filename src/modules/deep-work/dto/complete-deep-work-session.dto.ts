@@ -1,4 +1,4 @@
-import { IsInt, IsNotEmpty, IsString, Min } from 'class-validator';
+import { IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CompleteDeepWorkSessionDto {
@@ -7,9 +7,9 @@ export class CompleteDeepWorkSessionDto {
   @IsString()
   output!: string;
 
-  @ApiProperty({ example: 2, minimum: 0 })
-  @IsNotEmpty()
+  @ApiProperty({ required: false, example: 2, minimum: 0 })
+  @IsOptional()
   @IsInt()
   @Min(0)
-  interruptions!: number;
+  interruptions?: number;
 }

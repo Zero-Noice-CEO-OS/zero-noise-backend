@@ -19,7 +19,9 @@ import {
   getPaginationOptions,
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
-import { DeepWorkStatus } from '@prisma/client';
+import { DeepWorkStatus, Prisma } from '@prisma/client';
+
+const OPEN_STATUSES = [DeepWorkStatus.ACTIVE, DeepWorkStatus.PAUSED];
 
 @Injectable()
 export class DeepWorkService {
@@ -90,7 +92,7 @@ export class DeepWorkService {
     return this.mapSession(session);
   }
 
-  async pause(userId: string, id: string, dto: PauseDeepWorkSessionDto) {
+  private async findOwnedSession(userId: string, id: string) {
     const session = await this.prisma.deepWorkSession.findUnique({
       where: { id },
     });
@@ -102,20 +104,40 @@ export class DeepWorkService {
     if (session.userId !== userId) {
       throw new ForbiddenException('Access denied');
     }
+    return session;
+  }
+
+  private async updateSessionState(
+    where: Prisma.DeepWorkSessionWhereUniqueInput,
+    data: Prisma.DeepWorkSessionUpdateInput,
+    conflictMessage: string,
+  ) {
+    try {
+      return await this.prisma.deepWorkSession.update({ where, data, include: { goal: true } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new BadRequestException(conflictMessage);
+      }
+      throw error;
+    }
+  }
+
+  async pause(userId: string, id: string, dto: PauseDeepWorkSessionDto) {
+    const session = await this.findOwnedSession(userId, id);
 
     if (session.status !== DeepWorkStatus.ACTIVE) {
       throw new BadRequestException('Cannot pause an inactive session');
     }
 
-    const updated = await this.prisma.deepWorkSession.update({
-      where: { id },
-      data: {
+    const updated = await this.updateSessionState(
+      { id, status: DeepWorkStatus.ACTIVE },
+      {
         status: DeepWorkStatus.PAUSED,
         lastPausedAt: new Date(),
-        pauseCount: session.pauseCount + 1,
-        interruptions: session.interruptions + 1, // pausing counts as an interruption
+        pauseCount: { increment: 1 },
       },
-    });
+      'Cannot pause an inactive session',
+    );
 
     this.logger.log(
       `Deep Work Session paused: ${id}. Reason: ${dto.reason || 'None'}`,
@@ -124,17 +146,7 @@ export class DeepWorkService {
   }
 
   async resume(userId: string, id: string) {
-    const session = await this.prisma.deepWorkSession.findUnique({
-      where: { id },
-    });
-
-    if (!session) {
-      throw new NotFoundException(`Session with ID ${id} not found`);
-    }
-
-    if (session.userId !== userId) {
-      throw new ForbiddenException('Access denied');
-    }
+    const session = await this.findOwnedSession(userId, id);
 
     if (session.status !== DeepWorkStatus.PAUSED) {
       throw new BadRequestException(
@@ -148,16 +160,27 @@ export class DeepWorkService {
       : 0;
     const pausedMins = Math.round(pausedMs / 60000);
 
-    const updated = await this.prisma.deepWorkSession.update({
-      where: { id },
-      data: {
+    const updated = await this.updateSessionState(
+      { id, status: DeepWorkStatus.PAUSED, lastPausedAt: session.lastPausedAt },
+      {
         status: DeepWorkStatus.ACTIVE,
-        pausedDurationMinutes: session.pausedDurationMinutes + pausedMins,
+        pausedDurationMinutes: { increment: pausedMins },
         lastPausedAt: null,
       },
-    });
+      'Cannot resume a session that is not paused',
+    );
 
     this.logger.log(`Deep Work Session resumed: ${id}`);
+    return this.mapSession(updated);
+  }
+
+  async logInterruption(userId: string, id: string) {
+    await this.findOwnedSession(userId, id);
+    const updated = await this.updateSessionState(
+      { id, status: { in: OPEN_STATUSES } },
+      { interruptions: { increment: 1 } },
+      'Cannot log an interruption on a finished session',
+    );
     return this.mapSession(updated);
   }
 
@@ -198,27 +221,23 @@ export class DeepWorkService {
     const totalMins = Math.round(totalMs / 60000);
     const durationMinutes = Math.max(0, totalMins - totalPausedMins);
 
-    const score = this.scoreService.calculateScore(
-      durationMinutes,
-      dto.interruptions,
-    );
+    const interruptions = dto.interruptions ?? session.interruptions;
+    const score = this.scoreService.calculateScore(durationMinutes, interruptions);
 
-    const completed = await this.prisma.deepWorkSession.update({
-      where: { id },
-      data: {
+    const completed = await this.updateSessionState(
+      { id, status: session.status, updatedAt: session.updatedAt, interruptions: session.interruptions },
+      {
         endTime: now,
         durationMinutes,
-        interruptions: dto.interruptions,
+        interruptions,
         deepWorkScore: score,
         output: dto.output,
         status: DeepWorkStatus.COMPLETED,
         lastPausedAt: null,
         pausedDurationMinutes: totalPausedMins,
       },
-      include: {
-        goal: true,
-      },
-    });
+      'The session changed. Refresh the session and try again.',
+    );
 
     this.logger.log(`Deep Work Session completed: ${id}. Score: ${score}`);
 

@@ -117,6 +117,12 @@ export class DeepWorkController {
     return this.deepWorkService.resume(userId, id);
   }
 
+  @Post(':id/interruptions')
+  @ApiOperation({ summary: 'Log an interruption on an active or paused session' })
+  async logInterruption(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return this.deepWorkService.logInterruption(userId, id);
+  }
+
   @Post(':id/complete')
   @ApiOperation({ summary: 'Complete an active or paused session' })
   @ApiResponse({ status: 200, description: 'Session completed.' })
