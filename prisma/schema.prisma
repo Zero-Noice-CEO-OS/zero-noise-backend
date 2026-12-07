@@ -153,6 +153,7 @@ model Activity {
   userId          String           @db.Uuid
   goalId          String?          @db.Uuid
   title           String
+  description     String?
   category        ActivityCategory
   durationMinutes Int              @default(0)
   valueScore      Int              @default(0)

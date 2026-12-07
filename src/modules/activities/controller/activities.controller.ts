@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -20,6 +21,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { ActivitiesService } from '../service/activities.service';
 import { ActivityAutoCategorizationService } from '../service/activity-auto-categorization.service';
 import { CreateActivityDto } from '../dto/create-activity.dto';
+import { AutoCategorizeActivityDto } from '../dto/auto-categorize-activity.dto';
 import { UpdateActivityDto } from '../dto/update-activity.dto';
 import { GetActivitiesQueryDto } from '../dto/get-activities-query.dto';
 import { ActivitySummaryQueryDto } from '../dto/activity-summary-query.dto';
@@ -46,25 +48,18 @@ export class ActivitiesController {
   }
 
   @Post('auto-categorize')
+  @HttpCode(200)
   @ApiOperation({
-    summary: 'Auto-categorize an activity based on title and notes',
+    summary: 'Auto-categorize an activity based on title and description',
   })
   @ApiResponse({
     status: 200,
     description: 'Activity auto-categorized successfully.',
   })
-  async autoCategorize(
-    @CurrentUser('id') userId: string,
-    @Body()
-    body: {
-      title: string;
-      notes?: string;
-    },
-  ) {
-    void userId;
+  autoCategorize(@Body() body: AutoCategorizeActivityDto) {
     return this.autoCategorizationService.autoCategorize({
       title: body.title,
-      notes: body.notes,
+      description: body.description ?? body.notes,
     });
   }
 

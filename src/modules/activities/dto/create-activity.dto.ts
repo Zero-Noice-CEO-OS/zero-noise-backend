@@ -1,9 +1,7 @@
 import {
-  IsEnum,
   IsInt,
   IsNotEmpty,
   IsOptional,
-  IsString,
   IsUUID,
   Max,
   Min,
@@ -13,27 +11,24 @@ import {
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { ActivityCategory } from '@prisma/client';
+import { ActivityTextDto } from './auto-categorize-activity.dto';
 
 /**
  * Special value to trigger auto-categorization on the backend.
  */
 export const ACTIVITY_CATEGORY_AUTO = 'AUTO' as const;
 
-export class CreateActivityDto {
-  @ApiProperty({ example: 'Writing API specs' })
-  @IsNotEmpty()
-  @IsString()
-  title!: string;
-
+export class CreateActivityDto extends ActivityTextDto {
   @ApiProperty({
+    required: false,
     enum: [...Object.values(ActivityCategory), ACTIVITY_CATEGORY_AUTO],
     example: ActivityCategory.Build,
     description:
-      'Activity category. Use "AUTO" to let the backend auto-categorize based on the title.',
+      'Omit the category or use "AUTO" to classify the activity from its title and description.',
   })
-  @IsNotEmpty()
+  @IsOptional()
   @IsIn([...Object.values(ActivityCategory), ACTIVITY_CATEGORY_AUTO])
-  category!: ActivityCategory | typeof ACTIVITY_CATEGORY_AUTO;
+  category?: ActivityCategory | typeof ACTIVITY_CATEGORY_AUTO;
 
   @ApiProperty({ example: 45, minimum: 1 })
   @IsNotEmpty()

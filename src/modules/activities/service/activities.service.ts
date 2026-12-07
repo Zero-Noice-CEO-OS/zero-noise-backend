@@ -5,8 +5,9 @@ import {
   NotFoundException,
   Logger,
 } from '@nestjs/common';
+import { ActivityCategory } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { CreateActivityDto } from '../dto/create-activity.dto';
+import { ACTIVITY_CATEGORY_AUTO, CreateActivityDto } from '../dto/create-activity.dto';
 import { UpdateActivityDto } from '../dto/update-activity.dto';
 import { GetActivitiesQueryDto } from '../dto/get-activities-query.dto';
 import { ActivitySummaryQueryDto } from '../dto/activity-summary-query.dto';
@@ -16,9 +17,7 @@ import {
   getPaginationOptions,
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
-import { ActivityCategory } from '@prisma/client';
 import { ActivityAutoCategorizationService } from './activity-auto-categorization.service';
-import { ACTIVITY_CATEGORY_AUTO } from '../dto/create-activity.dto';
 
 @Injectable()
 export class ActivitiesService {
@@ -52,28 +51,11 @@ export class ActivitiesService {
   }
 
   async create(userId: string, dto: CreateActivityDto) {
-    // Auto-categorize if category is AUTO or omitted
-    let category: ActivityCategory = dto.category as ActivityCategory;
-    let autoCategorizationMeta: {
-      confidence: number;
-      reason: string;
-      source: 'rule' | 'ai';
-    } | null = null;
-
-    if (dto.category === ACTIVITY_CATEGORY_AUTO) {
-      const result = await this.autoCategorizationService.autoCategorize({
-        title: dto.title,
-      });
-      category = result.category;
-      autoCategorizationMeta = {
-        confidence: result.confidence,
-        reason: result.reason,
-        source: result.source,
-      };
-      this.logger.log(
-        `Auto-categorized activity "${dto.title}" -> ${category} (confidence: ${result.confidence}, source: ${result.source})`,
-      );
-    }
+    const classification =
+      dto.category == null || dto.category === ACTIVITY_CATEGORY_AUTO
+        ? this.autoCategorizationService.autoCategorize(dto)
+        : { category: dto.category };
+    const { category } = classification;
 
     // Default valueScore if not provided (based on category)
     const valueScore =
@@ -104,6 +86,7 @@ export class ActivitiesService {
       data: {
         userId,
         title: dto.title,
+        description: dto.description?.trim() || null,
         category,
         durationMinutes: duration,
         valueScore,
@@ -121,8 +104,12 @@ export class ActivitiesService {
     // Attach auto-categorization metadata if used (for frontend display)
     return {
       ...activity,
-      ...(autoCategorizationMeta && {
-        autoCategorization: autoCategorizationMeta,
+      ...('source' in classification && {
+        autoCategorization: {
+          confidence: classification.confidence,
+          reason: classification.reason,
+          source: classification.source,
+        },
       }),
     };
   }
@@ -161,6 +148,7 @@ export class ActivitiesService {
       where: { id },
       data: {
         ...(dto.title && { title: dto.title }),
+        ...(dto.description !== undefined && { description: dto.description?.trim() || null }),
         ...(dto.category && { category: dto.category }),
         ...(dto.durationMinutes !== undefined && {
           durationMinutes: dto.durationMinutes,
