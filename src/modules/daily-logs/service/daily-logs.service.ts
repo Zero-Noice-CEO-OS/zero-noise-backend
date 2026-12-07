@@ -14,6 +14,7 @@ import {
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
 import { DateUtil } from '../../../common/utils/date.util';
+import { DEFAULT_ENERGY } from '../../../common/utils/energy.util';
 
 @Injectable()
 export class DailyLogsService {
@@ -67,7 +68,7 @@ export class DailyLogsService {
       create: {
         userId,
         date: logDateOnly,
-        energy: energy ?? 5,
+        energy: energy ?? DEFAULT_ENERGY,
         topPriorities: dto.topPriorities,
         mainSkill: dto.mainSkill,
         risks: dto.risks ?? null,
@@ -94,13 +95,10 @@ export class DailyLogsService {
   ) {
     const logDateOnly = this.parseDateString(dateStr);
 
-    const log = await this.prisma.dailyLog.findUnique({
-      where: {
-        userId_date: {
-          userId,
-          date: logDateOnly,
-        },
-      },
+    const log = await this.prisma.dailyLog.findFirst({
+      // findFirst, not findUnique: Prisma batches concurrent findUnique calls and then
+      // misses @db.Date rows keyed by local midnight when the server is not on UTC
+      where: { userId, date: logDateOnly },
     });
 
     if (!log) {
@@ -168,13 +166,10 @@ export class DailyLogsService {
   async getSingleLog(userId: string, dateStr: string) {
     const logDateOnly = this.parseDateString(dateStr);
 
-    const log = await this.prisma.dailyLog.findUnique({
-      where: {
-        userId_date: {
-          userId,
-          date: logDateOnly,
-        },
-      },
+    const log = await this.prisma.dailyLog.findFirst({
+      // findFirst, not findUnique: Prisma batches concurrent findUnique calls and then
+      // misses @db.Date rows keyed by local midnight when the server is not on UTC
+      where: { userId, date: logDateOnly },
     });
 
     if (!log) {

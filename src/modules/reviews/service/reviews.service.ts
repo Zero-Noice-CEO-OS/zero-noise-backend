@@ -25,6 +25,10 @@ import {
 } from '../../../shared/pagination/pagination.util';
 import { DateUtil } from '../../../common/utils/date.util';
 import { ReviewType, ActivityCategory } from '@prisma/client';
+import {
+  averageEnergy,
+  DEFAULT_ENERGY,
+} from '../../../common/utils/energy.util';
 
 @Injectable()
 export class ReviewsService {
@@ -139,7 +143,7 @@ export class ReviewsService {
     await this.checkDuplicateReview(userId, dto.type, reviewDate);
 
     let totalCeoScore = 0;
-    let avgEnergy = 0;
+    let avgEnergy: number | null = null;
     let totalDuration = 0;
     let avgValueScore = 0;
     let deepWorkSessionCount = 0;
@@ -153,16 +157,12 @@ export class ReviewsService {
       // Upsert DailyLog evening fields if Daily review
       const startOfDay = new Date(logDate.getFullYear(), logDate.getMonth(), logDate.getDate());
       
-      const currentLog = await this.prisma.dailyLog.findUnique({
-        where: { userId_date: { userId, date: startOfDay } }
-      });
-
       const upsertedLog = await this.prisma.dailyLog.upsert({
         where: { userId_date: { userId, date: startOfDay } },
         create: {
           userId,
           date: startOfDay,
-          energy: dto.energy ?? 7,
+          energy: dto.energy ?? DEFAULT_ENERGY,
           wins: dto.wins || '',
           misses: dto.misses || '',
           lessons: dto.lessons || '',
@@ -182,7 +182,7 @@ export class ReviewsService {
       contextData = ctx;
       
       totalCeoScore = upsertedLog.ceoScore ?? ctx.dailyLog?.ceoScore ?? 70;
-      avgEnergy = upsertedLog.energy ?? ctx.dailyLog?.energy ?? 7;
+      avgEnergy = upsertedLog.energy;
 
       totalDuration = ctx.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
       const totalVal = ctx.activities.reduce((sum, a) => sum + a.valueScore, 0);
@@ -209,9 +209,7 @@ export class ReviewsService {
       totalCeoScore = loggedLogs.length > 0
         ? loggedLogs.reduce((sum, l) => sum + (l.ceoScore ?? 0), 0) / loggedLogs.length
         : 70;
-      avgEnergy = ctx.dailyLogs.length > 0
-        ? ctx.dailyLogs.reduce((sum, l) => sum + l.energy, 0) / ctx.dailyLogs.length
-        : 7;
+      avgEnergy = averageEnergy(ctx.dailyLogs);
 
       totalDuration = ctx.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
       const totalVal = ctx.activities.reduce((sum, a) => sum + a.valueScore, 0);
@@ -230,9 +228,7 @@ export class ReviewsService {
       totalCeoScore = loggedLogs.length > 0
         ? loggedLogs.reduce((sum, l) => sum + (l.ceoScore ?? 0), 0) / loggedLogs.length
         : 70;
-      avgEnergy = ctx.dailyLogs.length > 0
-        ? ctx.dailyLogs.reduce((sum, l) => sum + l.energy, 0) / ctx.dailyLogs.length
-        : 7;
+      avgEnergy = averageEnergy(ctx.dailyLogs);
 
       totalDuration = ctx.activities.reduce((sum, a) => sum + a.durationMinutes, 0);
       const totalVal = ctx.activities.reduce((sum, a) => sum + a.valueScore, 0);
@@ -260,7 +256,7 @@ export class ReviewsService {
       ...generated,
       stats: {
         ceoScore: Math.round(totalCeoScore),
-        energy: Math.round(avgEnergy * 10) / 10,
+        energy: avgEnergy === null ? null : Math.round(avgEnergy * 10) / 10,
         deepWorkTotalMinutes,
         deepWorkSessionCount,
         activitiesLogged: contextData.activities?.length || 0,

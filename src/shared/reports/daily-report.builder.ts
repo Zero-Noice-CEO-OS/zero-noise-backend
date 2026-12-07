@@ -1,6 +1,6 @@
 export interface DailyReportContext {
   ceoScore: number;
-  energy: number;
+  energy: number | null;
   activities: Array<{ title: string; duration: number }>;
   deepWork: Array<{ title: string; duration: number }>;
   goals: number;

@@ -29,6 +29,24 @@ export const DateUtil = {
     return parts ? new Date(...parts) : null;
   },
 
+  /**
+   * Reverses toLocalCalendarDate for a value read back from a @db.Date column. Postgres keeps
+   * only the UTC date of the local-midnight key, which east of UTC is the previous day, so
+   * compare or display DailyLog dates only after mapping them back with this.
+   */
+  fromStoredLocalDate(stored: Date): Date {
+    const [y, m, d] = [
+      stored.getUTCFullYear(),
+      stored.getUTCMonth(),
+      stored.getUTCDate(),
+    ];
+    const sameDay = new Date(y, m, d);
+    const storedDay = stored.toISOString().slice(0, 10);
+    return sameDay.toISOString().slice(0, 10) === storedDay
+      ? sameDay
+      : new Date(y, m, d + 1);
+  },
+
   formatDate(date: Date | string, format = 'YYYY-MM-DD HH:mm:ss'): string {
     return dayjs(date).format(format);
   },

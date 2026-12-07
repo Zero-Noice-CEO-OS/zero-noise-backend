@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DateUtil } from '../../common/utils/date.util';
 import {
   CoachDigest,
   PeriodDigest,
@@ -15,7 +16,6 @@ type Db = Pick<
   'dailyLog' | 'activity' | 'deepWorkSession' | 'goal' | 'skill' | 'skillEntry'
 >;
 
-const DAY_MS = 86_400_000;
 /** Local midnight, the key DailyLog rows use (see DateUtil.toLocalCalendarDate). */
 const startOfDay = (d: Date) =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -56,6 +56,12 @@ const GOAL_SELECT = {
   nextAction: true,
 } as const;
 
+/** DailyLog dates come back as the UTC date of their local-midnight key; restore the local day. */
+const toLocalLogDate = <T extends { date: Date }>(log: T): T => ({
+  ...log,
+  date: DateUtil.fromStoredLocalDate(log.date),
+});
+
 /** Today, yesterday, active goals and the last 30 days, anchored on `day` (defaults to today). */
 export async function buildCoachDigest(
   prisma: Db,
@@ -67,7 +73,7 @@ export async function buildCoachDigest(
   const yesterday = addDays(today, -1);
   const from = addDays(today, -29);
 
-  const [logs, activities, deepWork, goals, skills] = await Promise.all([
+  const [storedLogs, activities, deepWork, goals, skills] = await Promise.all([
     prisma.dailyLog.findMany({
       where: { userId, date: { gte: from, lte: today } },
       orderBy: { date: 'asc' },
@@ -99,8 +105,8 @@ export async function buildCoachDigest(
     }),
   ]);
 
-  const sameDay = (d: Date, ref: Date) =>
-    Math.abs(d.getTime() - ref.getTime()) < DAY_MS / 2;
+  const logs = storedLogs.map(toLocalLogDate);
+  const sameDay = (d: Date, ref: Date) => d.getTime() === ref.getTime();
   const todayLog = logs.find((l) => sameDay(l.date, today)) ?? null;
   const yesterdayLog = logs.find((l) => sameDay(l.date, yesterday)) ?? null;
   const inToday = (d: Date | null) => !!d && d >= today && d < tomorrow;
@@ -143,7 +149,7 @@ export async function buildPeriodDigest(
   const start = addDays(end, -days);
   const prevStart = addDays(start, -days);
 
-  const [logs, activities, deepWork, goals, skillPracticeEntries] =
+  const [storedLogs, activities, deepWork, goals, skillPracticeEntries] =
     await Promise.all([
       prisma.dailyLog.findMany({
         where: { userId, date: { gte: start, lt: end } },
@@ -173,6 +179,7 @@ export async function buildPeriodDigest(
       }),
     ]);
 
+  const logs = storedLogs.map(toLocalLogDate);
   const current = <T extends { startedAt?: Date | null; startTime?: Date }>(
     x: T,
   ) => {

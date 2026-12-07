@@ -111,7 +111,8 @@ export function priorities(value: unknown): string[] {
 export function describeLog(log: DailyLogLike | null | undefined) {
   if (!log) return null;
   return {
-    date: log.date.toISOString().slice(0, 10),
+    // local calendar day (log dates are local-midnight keys, see DateUtil.fromStoredLocalDate)
+    date: `${log.date.getFullYear()}-${String(log.date.getMonth() + 1).padStart(2, '0')}-${String(log.date.getDate()).padStart(2, '0')}`,
     ceoScore: log.ceoScore,
     energy: log.energy,
     topPriorities: priorities(log.topPriorities),

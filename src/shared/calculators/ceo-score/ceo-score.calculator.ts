@@ -32,10 +32,10 @@ export class CeoScoreCalculator {
       date.getDate(),
     );
 
-    const log = await this.prisma.dailyLog.findUnique({
-      where: {
-        userId_date: { userId, date: startOfDay },
-      },
+    const log = await this.prisma.dailyLog.findFirst({
+      // findFirst, not findUnique: Prisma batches concurrent findUnique calls and then
+      // misses @db.Date rows keyed by local midnight when the server is not on UTC
+      where: { userId, date: startOfDay },
     });
 
     if (!log) {

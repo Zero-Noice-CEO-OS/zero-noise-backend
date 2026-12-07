@@ -4,8 +4,12 @@ export class DashboardSummaryDto {
   @ApiProperty({ example: 85 })
   currentCeoScore!: number;
 
-  @ApiProperty({ example: 8 })
-  energy!: number;
+  @ApiProperty({
+    example: 8,
+    nullable: true,
+    description: 'Morning Check-in energy (1-10); null before the check-in',
+  })
+  energy!: number | null;
 
   @ApiProperty({ example: ['Priority 1'] })
   topPriorities!: string[];

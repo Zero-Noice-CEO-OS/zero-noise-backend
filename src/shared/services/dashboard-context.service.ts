@@ -39,8 +39,10 @@ export class DashboardContextService {
       dwStreak,
       compoundIndex,
     ] = await Promise.all([
-      this.prisma.dailyLog.findUnique({
-        where: { userId_date: { userId, date: startOfToday } },
+      this.prisma.dailyLog.findFirst({
+        // findFirst, not findUnique: Prisma batches concurrent findUnique calls and then
+        // misses @db.Date rows keyed by local midnight when the server is not on UTC
+        where: { userId, date: startOfToday },
       }),
       this.prisma.activity.findMany({
         where: {
@@ -73,7 +75,8 @@ export class DashboardContextService {
 
     return {
       currentCeoScore: dailyLog?.ceoScore ?? 0,
-      energy: dailyLog?.energy ?? 0,
+      // Logged Morning Check-in energy; null (not 0) when today has no check-in yet
+      energy: dailyLog?.energy ?? null,
       topPriorities: dailyLog?.topPriorities ?? [],
       todayActivitiesCount: activities.length,
       todayDeepWorkSessionsCount: deepWorkSessions.length,
