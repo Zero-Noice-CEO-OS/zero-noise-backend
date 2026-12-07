@@ -10,6 +10,8 @@ import { EmailNotificationService } from '../../notifications/service/email-noti
 import { PurchaseSubscriptionDto } from '../dto/subscription.dto';
 import * as crypto from 'crypto';
 import { isTeamPlan } from '../billing/team-pricing';
+import { GoalStatus } from '@prisma/client';
+import { getDailyAiUsage } from '../../ai/service/ai-usage';
 
 @Injectable()
 export class SubscriptionService {
@@ -52,19 +54,11 @@ export class SubscriptionService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const aiRequestsToday = await this.prisma.aIUsageLog.count({
-      where: {
-        userId,
-        createdAt: {
-          gte: new Date(new Date().setHours(0, 0, 0, 0)),
-        },
-      },
-    });
-
-    // Custom counts for user usage display dashboard
-    const deepWorkSessionsCount = await this.prisma.deepWorkSession.count({
-      where: { userId },
-    });
+    const [aiUsage, activeGoals, deepWorkSessionsCount] = await Promise.all([
+      getDailyAiUsage(this.prisma, userId),
+      this.prisma.goal.count({ where: { userId, status: GoalStatus.Active } }),
+      this.prisma.deepWorkSession.count({ where: { userId } }),
+    ]);
 
     return {
       subscription: sub || {
@@ -78,7 +72,9 @@ export class SubscriptionService {
       },
       invoices,
       usage: {
-        aiRequests: aiRequestsToday,
+        aiRequests: aiUsage.count,
+        aiRequestLimit: aiUsage.limit,
+        activeGoals,
         deepWorkHours: deepWorkSessionsCount, // Simplified usage indicators
         reportsGenerated: 0,
       },

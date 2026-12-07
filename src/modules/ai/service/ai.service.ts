@@ -15,6 +15,7 @@ import { buildMonthlyReviewPrompt } from '../../../shared/prompts/review/monthly
 import { buildStrategicPrompt } from '../../../shared/prompts/strategic/strategic-coach.prompt';
 import { buildChatPrompt } from '../../../shared/prompts/chat/chat.prompt';
 import { AIRequestType } from '@prisma/client';
+import { getDailyAiUsage } from './ai-usage';
 
 const STRATEGIC_REQUIRED_DAYS = 30;
 
@@ -32,15 +33,7 @@ export class AIService {
   ) {}
 
   async getUsage(userId: string) {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const count = await this.prisma.aIUsageLog.count({
-      where: {
-        userId,
-        createdAt: { gte: startOfToday },
-      },
-    });
-    return { count, limit: 20 };
+    return getDailyAiUsage(this.prisma, userId);
   }
 
   private async checkRateLimit(userId: string) {
