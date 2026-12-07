@@ -420,7 +420,7 @@ export class SkillsService {
     const [data, total] = await Promise.all([
       this.prisma.skillEntry.findMany({
         where: { skillId },
-        orderBy: { [sortBy]: order },
+        orderBy: sortBy === 'date' ? [{ date: order }, { createdAt: order }] : { [sortBy]: order },
         skip,
         take,
       }),

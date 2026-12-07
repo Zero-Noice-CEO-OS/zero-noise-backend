@@ -239,7 +239,11 @@ export class DashboardContextService {
 
     const skills = await this.prisma.skill.findMany({
       where: { userId, archived: false },
-      select: { name: true, currentScore: true },
+      select: {
+        name: true,
+        currentScore: true,
+        _count: { select: { skillEntries: true } },
+      },
     });
 
     return {
@@ -248,7 +252,11 @@ export class DashboardContextService {
       goalTrend: activeGoals,
       deepWorkTrend,
       activityDistribution: categoryTotals,
-      skillDistribution: skills,
+      skillDistribution: skills.map(({ name, currentScore, _count }) => ({
+        name,
+        currentScore,
+        entryCount: _count.skillEntries,
+      })),
     };
   }
 }
