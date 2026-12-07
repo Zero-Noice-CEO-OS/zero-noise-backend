@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SignupDto } from '../dto/signup.dto';
 import { LoginDto } from '../dto/login.dto';
@@ -129,7 +130,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    const tokens = await this.generateTokens(user);
     this.logger.log(`User logged in: ${user.email}`);
 
     // Trigger security alert email on sign-in
@@ -151,7 +152,7 @@ export class AuthService {
   }
 
   async refresh(tokenString: string) {
-    let payload: { sub: string; email: string };
+    let payload: { sub?: string };
     try {
       payload = this.jwtService.verify(tokenString, {
         secret: this.refreshSecret,
@@ -160,35 +161,32 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    const hashedToken = this.hashToken(tokenString);
-
-    const storedToken = await this.prisma.refreshToken.findUnique({
-      where: { token: hashedToken },
-    });
-
-    if (
-      !storedToken ||
-      storedToken.revoked ||
-      storedToken.expiresAt < new Date()
-    ) {
+    const userId = payload?.sub;
+    if (typeof userId !== 'string' || !userId) {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
+    const hashedToken = this.hashToken(tokenString);
+    const { email, tokens } = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.refreshToken.updateMany({
+        where: { token: hashedToken, userId, revoked: false, expiresAt: { gt: new Date() } },
+        data: { revoked: true },
+      });
+      if (count !== 1) {
+        throw new UnauthorizedException('Invalid or expired refresh token');
+      }
+
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, passwordVersion: true },
+      });
+      if (!user) {
+        throw new UnauthorizedException('Invalid or expired refresh token');
+      }
+
+      return { email: user.email, tokens: await this.generateTokens(user, tx) };
     });
-
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    await this.prisma.refreshToken.update({
-      where: { id: storedToken.id },
-      data: { revoked: true },
-    });
-
-    const tokens = await this.generateTokens(user.id, user.email);
-    this.logger.log(`Tokens refreshed for user: ${user.email}`);
+    this.logger.log(`Tokens refreshed for user: ${email}`);
 
     return tokens;
   }
@@ -209,23 +207,22 @@ export class AuthService {
     }
   }
 
-  private async generateTokens(userId: string, email: string) {
-    const userObj = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { passwordVersion: true },
-    });
-    const passwordVersion = userObj?.passwordVersion ?? 1;
-
-    const payload = { sub: userId, email, passwordVersion };
+  private async generateTokens(
+    user: Pick<User, 'id' | 'email' | 'passwordVersion'>,
+    client: Pick<Prisma.TransactionClient, 'refreshToken'> = this.prisma,
+  ) {
+    const payload = { sub: user.id, email: user.email, passwordVersion: user.passwordVersion };
 
     const accessToken = this.jwtService.sign(payload, {
       secret: this.accessSecret,
       expiresIn: AUTH_CONSTANTS.ACCESS_TOKEN_EXPIRY as '15m',
+      jwtid: crypto.randomUUID(),
     });
 
     const refreshToken = this.jwtService.sign(payload, {
       secret: this.refreshSecret,
       expiresIn: AUTH_CONSTANTS.REFRESH_TOKEN_EXPIRY as '7d',
+      jwtid: crypto.randomUUID(),
     });
 
     const hashedToken = this.hashToken(refreshToken);
@@ -233,9 +230,9 @@ export class AuthService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    await this.prisma.refreshToken.create({
+    await client.refreshToken.create({
       data: {
-        userId,
+        userId: user.id,
         token: hashedToken,
         expiresAt,
       },
