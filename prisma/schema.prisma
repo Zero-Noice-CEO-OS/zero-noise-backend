@@ -15,6 +15,7 @@ model User {
   password                String
   mobileNumber            String?
   timezone                String                   @default("UTC")
+  onboardingCompletedAt   DateTime?
   passwordVersion         Int                      @default(1)
   role                    String                   @default("Founder")
   createdAt               DateTime                 @default(now())
@@ -199,6 +200,7 @@ model DeepWorkSession {
   interruptions          Int            @default(0)
   pauseCount             Int            @default(0)
   pausedDurationMinutes  Int            @default(0)
+  pausedDurationMs       Float          @default(0)
   lastPausedAt           DateTime?
   output                 String?
   deepWorkScore          Int?

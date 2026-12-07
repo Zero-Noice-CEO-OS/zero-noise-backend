@@ -46,6 +46,11 @@ export class GenerateReviewDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
+  @IsString()
+  quickNote?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
   @IsInt()
   @Min(1)
   @Max(10)

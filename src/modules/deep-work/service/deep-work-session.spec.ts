@@ -20,7 +20,7 @@ describe('Deep Work session counters', () => {
     const findUnique = jest.fn().mockResolvedValue(session);
     const update = jest.fn();
     const prisma = { deepWorkSession: { findUnique, update } } as unknown as PrismaService;
-    const service = new DeepWorkService(prisma, {} as DeepWorkScoreService, {} as CeoScoreCalculator);
+    const service = new DeepWorkService(prisma, { calculateScore: jest.fn().mockReturnValue(10) } as unknown as DeepWorkScoreService, { recalculateDailyScore: jest.fn() } as unknown as CeoScoreCalculator);
     return { service, findUnique, update };
   }
 
@@ -53,6 +53,30 @@ describe('Deep Work session counters', () => {
       data: { interruptions: { increment: 1 } },
       include: { goal: true },
     });
+  });
+
+  it('records one minute of focus after subtracting exact pause time before rounding', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-07T00:00:00Z'));
+    try {
+      const { service, findUnique, update } = setup();
+      findUnique.mockResolvedValue({
+        ...session, status: DeepWorkStatus.PAUSED,
+        startTime: new Date(Date.now() - 122_000),
+        lastPausedAt: new Date(Date.now() - 31_000),
+        pausedDurationMs: 31_000,
+        pausedDurationMinutes: 1,
+      });
+      update.mockImplementation(async ({ data }) => ({ ...session, ...data }));
+      await expect(service.complete(session.userId, session.id, { output: 'Focused work' })).resolves.toMatchObject({
+        actualDurationMinutes: 1,
+        status: DeepWorkStatus.COMPLETED,
+      });
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ pausedDurationMs: 62_000, pausedDurationMinutes: 1 }),
+      }));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('returns a client error when the session finished before the interruption was saved', async () => {

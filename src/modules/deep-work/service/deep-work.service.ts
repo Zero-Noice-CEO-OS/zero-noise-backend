@@ -158,13 +158,14 @@ export class DeepWorkService {
     const pausedMs = session.lastPausedAt
       ? now.getTime() - session.lastPausedAt.getTime()
       : 0;
-    const pausedMins = Math.round(pausedMs / 60000);
+    const totalPausedMs = session.pausedDurationMs + Math.max(0, pausedMs);
 
     const updated = await this.updateSessionState(
       { id, status: DeepWorkStatus.PAUSED, lastPausedAt: session.lastPausedAt },
       {
         status: DeepWorkStatus.ACTIVE,
-        pausedDurationMinutes: { increment: pausedMins },
+        pausedDurationMs: totalPausedMs,
+        pausedDurationMinutes: Math.round(totalPausedMs / 60000),
         lastPausedAt: null,
       },
       'Cannot resume a session that is not paused',
@@ -208,18 +209,12 @@ export class DeepWorkService {
 
     const now = new Date();
 
-    // Compute total paused time including current pause if completed while paused
-    let extraPausedMins = 0;
-    if (session.status === DeepWorkStatus.PAUSED && session.lastPausedAt) {
-      extraPausedMins = Math.round(
-        (now.getTime() - session.lastPausedAt.getTime()) / 60000,
-      );
-    }
-
-    const totalPausedMins = session.pausedDurationMinutes + extraPausedMins;
-    const totalMs = now.getTime() - session.startTime.getTime();
-    const totalMins = Math.round(totalMs / 60000);
-    const durationMinutes = Math.max(0, totalMins - totalPausedMins);
+    const currentPauseMs = session.status === DeepWorkStatus.PAUSED && session.lastPausedAt
+      ? Math.max(0, now.getTime() - session.lastPausedAt.getTime())
+      : 0;
+    const totalPausedMs = session.pausedDurationMs + currentPauseMs;
+    const activeMs = now.getTime() - session.startTime.getTime() - totalPausedMs;
+    const durationMinutes = Math.max(0, Math.round(activeMs / 60000));
 
     const interruptions = dto.interruptions ?? session.interruptions;
     const score = this.scoreService.calculateScore(durationMinutes, interruptions);
@@ -234,7 +229,8 @@ export class DeepWorkService {
         output: dto.output,
         status: DeepWorkStatus.COMPLETED,
         lastPausedAt: null,
-        pausedDurationMinutes: totalPausedMins,
+        pausedDurationMs: totalPausedMs,
+        pausedDurationMinutes: Math.round(totalPausedMs / 60000),
       },
       'The session changed. Refresh the session and try again.',
     );

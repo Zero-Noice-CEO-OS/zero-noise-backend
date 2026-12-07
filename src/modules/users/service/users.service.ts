@@ -14,6 +14,19 @@ import { UpdateUserPreferenceDto } from '../dto/update-user-preference.dto';
 import { AuthService } from '../../auth/service/auth.service';
 import { EmailNotificationService } from '../../notifications/service/email-notification.service';
 import * as bcrypt from 'bcrypt';
+import { CompleteOnboardingDto } from '../dto/complete-onboarding.dto';
+
+const profileSelect = {
+  id: true,
+  name: true,
+  email: true,
+  mobileNumber: true,
+  timezone: true,
+  role: true,
+  onboardingCompletedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
 @Injectable()
 export class UsersService {
@@ -29,15 +42,7 @@ export class UsersService {
   async findOne(id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        timezone: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+      select: profileSelect,
     });
 
     if (!user) {
@@ -53,21 +58,47 @@ export class UsersService {
       data: {
         ...(dto.name && { name: dto.name }),
         ...(dto.timezone && { timezone: dto.timezone }),
-        ...(dto.mobileNumber !== undefined && { mobileNumber: dto.mobileNumber }),
+        ...(dto.role && { role: dto.role }),
+        ...(dto.mobileNumber !== undefined && { mobileNumber: dto.mobileNumber?.trim() || null }),
       },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        timezone: true,
-        mobileNumber: true,
-        role: true,
-        updatedAt: true,
-      },
+      select: profileSelect,
     });
 
     this.logger.log(`Profile updated for user ID: ${id}`);
     return updatedUser;
+  }
+
+  async completeOnboarding(userId: string, dto: CompleteOnboardingDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const { count } = await tx.user.updateMany({
+        where: { id: userId, onboardingCompletedAt: null },
+        data: {
+          onboardingCompletedAt: now,
+          ...(!dto.skipped && { role: dto.role, timezone: dto.timezone }),
+        },
+      });
+      if (count && !dto.skipped) {
+        if (dto.skills.length) {
+          await tx.skill.createMany({
+            data: dto.skills.map((name) => ({ userId, name })),
+            skipDuplicates: true,
+          });
+        }
+        const title = dto.goalTitle?.trim();
+        if (title) {
+          await tx.goal.create({
+            data: {
+              userId, title, level: 'Weekly', metric: 'completion', target: 1,
+              deadline: new Date(now.getTime() + 7 * 86400000),
+            },
+          });
+        }
+      }
+      const user = await tx.user.findUnique({ where: { id: userId }, select: profileSelect });
+      if (!user) throw new NotFoundException('User not found');
+      return user;
+    });
   }
 
   async getPreferences(userId: string) {

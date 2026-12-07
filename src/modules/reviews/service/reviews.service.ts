@@ -247,6 +247,7 @@ export class ReviewsService {
       challenge: dto.challenge || '',
       lessons: dto.lessons || '',
       tomorrowPriorities: dto.tomorrowPriorities || '',
+      quickNote: dto.quickNote || '',
     };
 
     const generated = await this.generateWithAI(userId, dto.type, logDate, reflectionAnswers);

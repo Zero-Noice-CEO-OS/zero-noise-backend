@@ -125,6 +125,7 @@ export class AIFailoverRouter {
   async generate(
     prompt: string,
     timeoutOverrideMs?: number,
+    deadline?: number,
   ): Promise<AIGeneration> {
     const failures: string[] = [];
 
@@ -135,10 +136,13 @@ export class AIFailoverRouter {
       }
 
       const started = this.now();
+      const remaining = deadline === undefined ? Infinity : deadline - started;
+      if (remaining <= 0) break;
+      const timeoutMs = Math.min(timeoutOverrideMs ?? provider.timeoutMs, remaining);
       try {
         const text = await withTimeout(
           (signal) => provider.generate(prompt, signal),
-          timeoutOverrideMs ?? provider.timeoutMs,
+          timeoutMs,
         );
         if (!text || !text.trim()) throw new Error('Empty response');
         this.cooldowns.delete(provider.id);
@@ -155,7 +159,7 @@ export class AIFailoverRouter {
       } catch (err) {
         const kind = classifyAIError(err);
         const cooldown = AI_COOLDOWN_MS[kind];
-        if (cooldown > 0)
+        if (cooldown > 0 && !(err instanceof AITimeoutError && remaining <= (timeoutOverrideMs ?? provider.timeoutMs)))
           this.cooldowns.set(provider.id, this.now() + cooldown);
         const reason = err instanceof Error ? err.message : String(err);
         failures.push(`${provider.id}: ${kind}`);

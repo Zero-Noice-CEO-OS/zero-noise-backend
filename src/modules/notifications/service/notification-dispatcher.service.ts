@@ -47,7 +47,8 @@ export class NotificationDispatcherService {
       throw new ServiceUnavailableException('Could not create the test notification. Try again.');
     }
     this.changes.next(userId);
-    void this.pushProvider.deliver(userId, 'Test notification', 'Browser push reminders are working.', 'test-notification');
+    void this.pushProvider.deliver(userId, 'Test notification', 'Browser push reminders are working.', 'test-notification')
+      .catch(() => this.logger.warn('Optional test browser push could not be delivered.'));
     return { success: true };
   }
 

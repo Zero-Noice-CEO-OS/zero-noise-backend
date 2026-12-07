@@ -55,6 +55,7 @@ interface RunOptions {
   fallback: () => AIResponseStructure;
   /** true: over the daily limit is an error (explicit Coach requests). false: answer from data instead (insight cards). */
   enforceLimit: boolean;
+  deadline?: number;
 }
 
 @Injectable()
@@ -156,6 +157,7 @@ export class AIService {
     prompt,
     fallback,
     enforceLimit,
+    deadline,
   }: RunOptions) {
     if (enforceLimit) {
       await this.checkRateLimit(userId);
@@ -166,7 +168,9 @@ export class AIService {
     }
 
     try {
-      const generation = await this.geminiService.generate(prompt);
+      const generation = deadline === undefined
+        ? await this.geminiService.generate(prompt)
+        : await this.geminiService.generate(prompt, undefined, deadline);
       const parsed = this.parser.tryParse(generation.text);
       if (!parsed)
         throw new Error(`Unreadable JSON from ${generation.providerId}`);
@@ -388,10 +392,11 @@ export class AIService {
     history?: string[],
     chatId?: string,
   ) {
-    if (chatId) {
-      await this.assertChatOwnership(userId, chatId);
-    }
-    const context = await this.contextService.getChatContext(userId);
+    const deadline = Date.now() + 3800;
+    const [context] = await Promise.all([
+      this.contextService.getChatContext(userId),
+      chatId ? this.assertChatOwnership(userId, chatId) : undefined,
+    ]);
     const response = await this.runAI({
       userId,
       requestType: AIRequestType.CHAT,
@@ -402,6 +407,7 @@ export class AIService {
       ),
       fallback: () => this.fallbackService.fromCoachDigest(context, 'chat'),
       enforceLimit: true,
+      deadline,
     });
 
     if (chatId) {

@@ -33,6 +33,19 @@ describe('AI 3-key failover', () => {
     cooldowns = new Map();
   });
 
+  it('shares one chat deadline across providers and skips the rest after expiry', async () => {
+    const slow = provider('slow', async () => {
+      clock += 3800;
+      throw quotaError();
+    });
+    const fallback = provider('fallback', async () => 'late answer');
+    const router = new AIFailoverRouter([slow, fallback], { now, cooldowns });
+
+    await expect(router.generate('prompt', undefined, clock + 3800)).rejects.toBeInstanceOf(AllAIProvidersFailedError);
+    expect(slow.generate).toHaveBeenCalledTimes(1);
+    expect(fallback.generate).not.toHaveBeenCalled();
+  });
+
   it('uses the primary Gemini key when it works', async () => {
     const primary = provider('gemini-primary', async () => '{"summary":"a"}');
     const secondary = provider(

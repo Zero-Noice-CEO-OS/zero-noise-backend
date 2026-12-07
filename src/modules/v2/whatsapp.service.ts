@@ -140,7 +140,6 @@ export class WhatsAppService {
   }
 
   async simulate(userId: string, text: string) {
-    if (this.live) throw new ForbiddenException('The simulator is available in test mode only.');
     await this.prisma.whatsAppLink.upsert({ where: { userId }, create: { userId }, update: {} });
     return { reply: await this.applyCommand(userId, 'test:' + randomUUID(), text) };
   }

@@ -11,34 +11,24 @@ export class DeepWorkAnalyticsService {
 
   async getAnalytics(userId: string) {
     const now = new Date();
-    const startOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-    );
+    const [user, allCompleted, currentStreak] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } }),
+      this.prisma.deepWorkSession.findMany({ where: { userId, status: 'COMPLETED' } }),
+      this.streakService.calculateCurrentStreak(userId),
+    ]);
+    let dayFormat: Intl.DateTimeFormat;
+    try {
+      dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: user?.timezone || 'UTC', dateStyle: 'short' });
+    } catch {
+      dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', dateStyle: 'short' });
+    }
+    const today = dayFormat.format(now);
 
     const startOf7DaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const startOf30DaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-    const todaySessions = await this.prisma.deepWorkSession.findMany({
-      where: {
-        userId,
-        startTime: { gte: startOfToday },
-        status: 'COMPLETED',
-      },
-    });
-
-    const todayFocusMinutes = todaySessions.reduce(
-      (sum, s) => sum + s.durationMinutes,
-      0,
-    );
-
-    const allCompleted = await this.prisma.deepWorkSession.findMany({
-      where: {
-        userId,
-        status: 'COMPLETED',
-      },
-    });
+    const todaySessions = allCompleted.filter((session) => dayFormat.format(session.endTime ?? session.startTime) === today);
+    const todayFocusMinutes = todaySessions.reduce((sum, session) => sum + session.durationMinutes, 0);
 
     const totalSessionsCount = allCompleted.length;
     const averageSessionDuration =
@@ -73,32 +63,17 @@ export class DeepWorkAnalyticsService {
           ) / 100
         : 0;
 
-    const weeklySessions = await this.prisma.deepWorkSession.findMany({
-      where: {
-        userId,
-        startTime: { gte: startOf7DaysAgo },
-        status: 'COMPLETED',
-      },
-    });
+    const weeklySessions = allCompleted.filter((session) => session.startTime >= startOf7DaysAgo);
     const weeklyFocusTime = weeklySessions.reduce(
       (sum, s) => sum + s.durationMinutes,
       0,
     );
 
-    const monthlySessions = await this.prisma.deepWorkSession.findMany({
-      where: {
-        userId,
-        startTime: { gte: startOf30DaysAgo },
-        status: 'COMPLETED',
-      },
-    });
+    const monthlySessions = allCompleted.filter((session) => session.startTime >= startOf30DaysAgo);
     const monthlyFocusTime = monthlySessions.reduce(
       (sum, s) => sum + s.durationMinutes,
       0,
     );
-
-    const currentStreak =
-      await this.streakService.calculateCurrentStreak(userId);
 
     const weeklyHistory: any[] = [];
     const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -115,15 +90,15 @@ export class DeepWorkAnalyticsService {
     };
     
     const currentSunday = getSunday(new Date());
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const serverToday = new Date(now);
+    serverToday.setHours(0, 0, 0, 0);
     
     for (let j = 0; j < 7; j++) {
       const dayDate = new Date(currentSunday);
       dayDate.setDate(currentSunday.getDate() + j);
       dayDate.setHours(0, 0, 0, 0);
       
-      const isFuture = dayDate.getTime() > today.getTime();
+      const isFuture = dayDate.getTime() > serverToday.getTime();
       
       const startOfDay = new Date(dayDate);
       const endOfDay = new Date(dayDate);

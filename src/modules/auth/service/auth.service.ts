@@ -108,6 +108,7 @@ export class AuthService {
       email: user.email,
       timezone: user.timezone,
       role: user.role,
+      onboardingCompletedAt: user.onboardingCompletedAt,
       createdAt: user.createdAt,
     };
   }
@@ -146,6 +147,7 @@ export class AuthService {
         email: user.email,
         timezone: user.timezone,
         role: user.role,
+        onboardingCompletedAt: user.onboardingCompletedAt,
       },
       ...tokens,
     };

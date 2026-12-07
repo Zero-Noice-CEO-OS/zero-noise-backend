@@ -50,8 +50,8 @@ export class GeminiService {
   }
 
   /** Text plus which key/model answered. Throws AllAIProvidersFailedError when every key fails. */
-  async generate(prompt: string, timeoutMs?: number): Promise<AIGeneration> {
-    return this.router.generate(prompt, timeoutMs);
+  async generate(prompt: string, timeoutMs?: number, deadline?: number): Promise<AIGeneration> {
+    return this.router.generate(prompt, timeoutMs, deadline);
   }
 
   /** Kept for existing callers; retries are replaced by failover to the next key. */

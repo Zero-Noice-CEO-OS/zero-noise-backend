@@ -11,6 +11,8 @@ import { UsersService } from '../service/users.service';
 import { UpdateProfileDto, ChangePasswordDto, SendEmailOtpDto, VerifyEmailOtpDto } from '../dto/update-profile.dto';
 import { UpdateUserPreferenceDto } from '../dto/update-user-preference.dto';
 
+import { CompleteOnboardingDto, ONBOARDING_SKILLS } from '../dto/complete-onboarding.dto';
+
 @ApiTags('Users')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -33,6 +35,16 @@ export class UsersController {
     @Body() dto: UpdateProfileDto,
   ) {
     return this.usersService.updateProfile(userId, dto);
+  }
+
+  @Get('onboarding')
+  getOnboardingOptions() {
+    return { skills: ONBOARDING_SKILLS };
+  }
+
+  @Patch('onboarding')
+  completeOnboarding(@CurrentUser('id') userId: string, @Body() dto: CompleteOnboardingDto) {
+    return this.usersService.completeOnboarding(userId, dto);
   }
 
   @Get('preferences')
