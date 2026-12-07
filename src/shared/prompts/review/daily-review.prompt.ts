@@ -1,20 +1,10 @@
-export function buildDailyReviewPrompt(context: any): string {
-  return `You are the Zero Noise CEO AI Coach.
-Daily performance context:
-${JSON.stringify(context, null, 2)}
+import { GROUNDING_RULES, JSON_SHAPE, data } from '../coach-rules';
 
-Please review the user's completed activities, deep work sessions, skill practice metrics, and CEO Score today.
-Provide a clear analysis of today's progress.
-
-Output format:
-Return ONLY a valid JSON object matching this structure:
-{
-  "summary": "Detailed performance summary for the day...",
-  "strengths": ["What went well today..."],
-  "weaknesses": ["Misses, waste blocks, focus gaps..."],
-  "recommendations": ["Refinement tips for tomorrow..."],
-  "priorityActions": ["Immediate adjustments for next session..."],
-  "motivationalMessage": "Evening reflection message..."
-}
-`;
+export function buildDailyReviewPrompt(context: unknown): string {
+  return `You are the Zero Noise CEO AI Coach. Review the user's day.
+${data(context)}
+Focus: what today's activities, deep work and CEO score show against the morning priorities; compare with yesterday and the 30-day averages; goal progress.
+strengths = today's wins, weaknesses = today's misses or noise, priorityActions = top tasks for tomorrow.
+${GROUNDING_RULES}
+${JSON_SHAPE}`;
 }

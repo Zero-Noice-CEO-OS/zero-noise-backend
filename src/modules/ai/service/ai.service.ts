@@ -1,27 +1,70 @@
-import { Injectable, Logger, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AIContextService } from '../../../shared/services/ai-context.service';
 import { GeminiService } from './gemini.service';
-import { AIFallbackService } from '../../../shared/services/ai-fallback.service';
+import {
+  AIFallbackService,
+  GoalInsightFacts,
+} from '../../../shared/services/ai-fallback.service';
 import {
   AIResponseParser,
   AIResponseStructure,
 } from '../../../shared/parsers/ai-response.parser';
+import { describeGoal } from '../../../shared/services/ai-digest';
 import { buildMorningPrompt } from '../../../shared/prompts/morning/morning-coach.prompt';
 import { buildDailyReviewPrompt } from '../../../shared/prompts/review/daily-review.prompt';
 import { buildWeeklyReviewPrompt } from '../../../shared/prompts/review/weekly-review.prompt';
 import { buildMonthlyReviewPrompt } from '../../../shared/prompts/review/monthly-review.prompt';
 import { buildStrategicPrompt } from '../../../shared/prompts/strategic/strategic-coach.prompt';
 import { buildChatPrompt } from '../../../shared/prompts/chat/chat.prompt';
+import { buildGoalInsightPrompt } from '../../../shared/prompts/goal/goal-insight.prompt';
+import { buildDashboardInsightPrompt } from '../../../shared/prompts/dashboard/dashboard-insight.prompt';
+import { GoalsService } from '../../goals/service/goals.service';
 import { AIRequestType } from '@prisma/client';
 import { getDailyAiUsage } from './ai-usage';
 
 const STRATEGIC_REQUIRED_DAYS = 30;
+const MINUTE = 60_000;
+/** How long an answer is reused while the user's data (its fingerprint) is unchanged. */
+const CACHE_TTL_MS = {
+  advice: 30 * MINUTE,
+  strategic: 10 * MINUTE,
+  dashboard: 2 * 60 * MINUTE,
+  goal: 6 * 60 * MINUTE,
+};
+
+interface ResponseMeta {
+  fallbackUsed: boolean;
+  provider?: string;
+  model?: string;
+  durationMs?: number;
+}
+
+interface RunOptions {
+  userId: string;
+  requestType: AIRequestType;
+  prompt: string;
+  fallback: () => AIResponseStructure;
+  /** true: over the daily limit is an error (explicit Coach requests). false: answer from data instead (insight cards). */
+  enforceLimit: boolean;
+}
 
 @Injectable()
 export class AIService {
   private readonly logger = new Logger(AIService.name);
+  private readonly cache = new Map<
+    string,
+    { expires: number; value: unknown }
+  >();
+  private readonly inFlight = new Map<string, Promise<unknown>>();
 
   constructor(
     private prisma: PrismaService,
@@ -30,6 +73,7 @@ export class AIService {
     private fallbackService: AIFallbackService,
     private parser: AIResponseParser,
     private configService: ConfigService,
+    private goalsService: GoalsService,
   ) {}
 
   async getUsage(userId: string) {
@@ -50,11 +94,7 @@ export class AIService {
   ) {
     try {
       await this.prisma.aIUsageLog.create({
-        data: {
-          userId,
-          requestType,
-          success,
-        },
+        data: { userId, requestType, success },
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -62,134 +102,237 @@ export class AIService {
     }
   }
 
-  private formatResponse(parsed: AIResponseStructure, fallbackUsed: boolean) {
+  private formatResponse(parsed: AIResponseStructure, meta: ResponseMeta) {
     return {
       ...parsed,
-      metadata: {
-        model:
-          process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-        provider: 'google',
-        generatedAt: new Date().toISOString(),
-        fallbackUsed,
-      },
+      metadata: { ...meta, generatedAt: new Date().toISOString() },
     };
   }
 
-  private async handleFallback(err: any, context: any, requestType: AIRequestType, fallbackType: string) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    this.logger.error(`API Failure: ${errMsg}. Mapping fallback messages.`, err instanceof Error ? err.stack : undefined);
-    
-    return {
-      summary: "AI Coach is temporarily unavailable.",
-      strengths: [],
-      weaknesses: [],
-      recommendations: [],
-      priorityActions: [],
-      motivationalMessage: "Please verify network connection and try again.",
-      error: true,
-      metadata: {
-        generatedAt: new Date().toISOString(),
-        fallbackUsed: true,
-      }
-    };
+  /** Fingerprint of the data a prompt was built from; any new log or edit changes it. */
+  private fingerprint(...parts: unknown[]) {
+    return createHash('sha1')
+      .update(JSON.stringify(parts))
+      .digest('hex')
+      .slice(0, 16);
+  }
+
+  /**
+   * Shares one AI call between identical concurrent requests (e.g. a page mounting twice)
+   * and reuses a real AI answer until the TTL ends or the data fingerprint changes.
+   * Data-only fallbacks are not cached, so the next request tries the AI again.
+   */
+  private async memo<T extends { metadata: ResponseMeta }>(
+    key: string,
+    ttlMs: number,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const now = Date.now();
+    const hit = this.cache.get(key);
+    if (hit && hit.expires > now) return hit.value as T;
+    const pending = this.inFlight.get(key);
+    if (pending) return pending as Promise<T>;
+
+    const promise = run()
+      .then((value) => {
+        if (!value.metadata.fallbackUsed) {
+          if (this.cache.size > 500) {
+            for (const [k, v] of this.cache)
+              if (v.expires <= now) this.cache.delete(k);
+          }
+          this.cache.set(key, { expires: Date.now() + ttlMs, value });
+        }
+        return value;
+      })
+      .finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, promise);
+    return promise;
+  }
+
+  /** One AI call through the 3-key failover; any failure returns the data-driven answer. */
+  private async runAI({
+    userId,
+    requestType,
+    prompt,
+    fallback,
+    enforceLimit,
+  }: RunOptions) {
+    if (enforceLimit) {
+      await this.checkRateLimit(userId);
+    } else {
+      const usage = await this.getUsage(userId);
+      if (usage.count >= usage.limit)
+        return this.formatResponse(fallback(), { fallbackUsed: true });
+    }
+
+    try {
+      const generation = await this.geminiService.generate(prompt);
+      const parsed = this.parser.tryParse(generation.text);
+      if (!parsed)
+        throw new Error(`Unreadable JSON from ${generation.providerId}`);
+      await this.logUsage(userId, requestType, true);
+      return this.formatResponse(parsed, {
+        fallbackUsed: false,
+        provider: generation.providerId,
+        model: generation.model,
+        durationMs: generation.durationMs,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `${requestType} answered from user data: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return this.formatResponse(fallback(), { fallbackUsed: true });
+    }
   }
 
   async getMorningCoach(userId: string) {
-    this.logger.log(`AI Request Started: Morning Coach for user ${userId}`);
-    await this.checkRateLimit(userId);
-    const requestType = AIRequestType.MORNING_COACH;
     const context = await this.contextService.getMorningContext(userId);
-    const prompt = buildMorningPrompt(context);
-
-    try {
-      let rawText: string;
-      try {
-        rawText = await this.geminiService.callGemini(prompt);
-      } catch (firstErr) {
-        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
-        rawText = await this.geminiService.callGemini(prompt);
-      }
-      await this.logUsage(userId, requestType, true);
-      const parsed = this.parser.parse(rawText);
-      return this.formatResponse(parsed, false);
-    } catch (err) {
-      await this.logUsage(userId, requestType, false);
-      return this.handleFallback(err, context, requestType, 'MORNING_COACH');
-    }
+    return this.memo(
+      `morning:${userId}:${this.fingerprint(context)}`,
+      CACHE_TTL_MS.advice,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.MORNING_COACH,
+          prompt: buildMorningPrompt(context),
+          fallback: () =>
+            this.fallbackService.fromCoachDigest(context, 'morning'),
+          enforceLimit: true,
+        }),
+    );
   }
 
   async getDailyReviewCoach(userId: string) {
-    this.logger.log(
-      `AI Request Started: Daily Review Coach for user ${userId}`,
-    );
-    await this.checkRateLimit(userId);
-    const requestType = AIRequestType.REVIEW_COACH;
     const context = await this.contextService.getDailyReviewContext(userId);
-    const prompt = buildDailyReviewPrompt(context);
-
-    try {
-      let rawText: string;
-      try {
-        rawText = await this.geminiService.callGemini(prompt);
-      } catch (firstErr) {
-        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
-        rawText = await this.geminiService.callGemini(prompt);
-      }
-      await this.logUsage(userId, requestType, true);
-      const parsed = this.parser.parse(rawText);
-      return this.formatResponse(parsed, false);
-    } catch (err) {
-      await this.logUsage(userId, requestType, false);
-      return this.handleFallback(err, context, requestType, 'DAILY_REVIEW_COACH');
-    }
+    return this.memo(
+      `review:${userId}:${this.fingerprint(context)}`,
+      CACHE_TTL_MS.advice,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.REVIEW_COACH,
+          prompt: buildDailyReviewPrompt(context),
+          fallback: () =>
+            this.fallbackService.fromCoachDigest(context, 'review'),
+          enforceLimit: true,
+        }),
+    );
   }
 
   async getWeeklyReviewCoach(userId: string) {
-    this.logger.log(`AI Request Started: Weekly Coach for user ${userId}`);
-    await this.checkRateLimit(userId);
-    const requestType = AIRequestType.REVIEW_COACH;
     const context = await this.contextService.getWeeklyReviewContext(userId);
-    const prompt = buildWeeklyReviewPrompt(context);
-
-    try {
-      let rawText: string;
-      try {
-        rawText = await this.geminiService.callGemini(prompt);
-      } catch (firstErr) {
-        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
-        rawText = await this.geminiService.callGemini(prompt);
-      }
-      await this.logUsage(userId, requestType, true);
-      const parsed = this.parser.parse(rawText);
-      return this.formatResponse(parsed, false);
-    } catch (err) {
-      await this.logUsage(userId, requestType, false);
-      return this.handleFallback(err, context, requestType, 'WEEKLY_REVIEW_COACH');
-    }
+    return this.memo(
+      `weekly:${userId}:${this.fingerprint(context)}`,
+      CACHE_TTL_MS.advice,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.REVIEW_COACH,
+          prompt: buildWeeklyReviewPrompt(context),
+          fallback: () =>
+            this.fallbackService.fromPeriodDigest(context, 'week'),
+          enforceLimit: true,
+        }),
+    );
   }
 
   async getMonthlyReviewCoach(userId: string) {
-    this.logger.log(`AI Request Started: Monthly Coach for user ${userId}`);
-    await this.checkRateLimit(userId);
-    const requestType = AIRequestType.REVIEW_COACH;
     const context = await this.contextService.getMonthlyReviewContext(userId);
-    const prompt = buildMonthlyReviewPrompt(context);
+    return this.memo(
+      `monthly:${userId}:${this.fingerprint(context)}`,
+      CACHE_TTL_MS.advice,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.REVIEW_COACH,
+          prompt: buildMonthlyReviewPrompt(context),
+          fallback: () =>
+            this.fallbackService.fromPeriodDigest(context, 'month'),
+          enforceLimit: true,
+        }),
+    );
+  }
 
-    try {
-      let rawText: string;
-      try {
-        rawText = await this.geminiService.callGemini(prompt);
-      } catch (firstErr) {
-        this.logger.warn(`First attempt failed: ${firstErr instanceof Error ? firstErr.message : String(firstErr)}. Retrying once...`);
-        rawText = await this.geminiService.callGemini(prompt);
-      }
-      await this.logUsage(userId, requestType, true);
-      const parsed = this.parser.parse(rawText);
-      return this.formatResponse(parsed, false);
-    } catch (err) {
-      await this.logUsage(userId, requestType, false);
-      return this.handleFallback(err, context, requestType, 'MONTHLY_REVIEW_COACH');
-    }
+  /** Real AI coaching for the Dashboard card, grounded in today's data. */
+  async getDashboardInsight(userId: string) {
+    const context = await this.contextService.getCoachDigest(userId);
+    return this.memo(
+      `dashboard:${userId}:${this.fingerprint(context)}`,
+      CACHE_TTL_MS.dashboard,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.MORNING_COACH,
+          prompt: buildDashboardInsightPrompt(context),
+          fallback: () =>
+            this.fallbackService.fromCoachDigest(context, 'dashboard'),
+          enforceLimit: false,
+        }),
+    );
+  }
+
+  /** Real AI analysis of one goal: metric, pace, deadline, linked activities and deep work. */
+  async getGoalInsight(userId: string, goalId: string) {
+    const goal = await this.goalsService.findOne(userId, goalId);
+    const facts = this.goalFacts(goal);
+    return this.memo(
+      `goal:${userId}:${goalId}:${this.fingerprint(facts)}`,
+      CACHE_TTL_MS.goal,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.STRATEGIC_COACH,
+          prompt: buildGoalInsightPrompt(facts),
+          fallback: () => this.fallbackService.forGoal(facts),
+          enforceLimit: false,
+        }),
+    );
+  }
+
+  private goalFacts(
+    goal: Awaited<ReturnType<GoalsService['findOne']>>,
+  ): GoalInsightFacts {
+    const now = Date.now();
+    const since = now - 30 * 24 * 60 * MINUTE;
+    const activities = goal.activities.filter(
+      (a) => a.startedAt && a.startedAt.getTime() >= since,
+    );
+    const sessions = goal.deepWorkSessions.filter(
+      (s) => s.startTime.getTime() >= since,
+    );
+    const lastWork = Math.max(
+      0,
+      ...goal.activities.map((a) => a.startedAt?.getTime() ?? 0),
+      ...goal.deepWorkSessions.map((s) => s.startTime.getTime()),
+    );
+    const digest = describeGoal(goal);
+    const remaining = goal.target - goal.currentValue;
+    return {
+      goal: digest,
+      last30Days: {
+        activityMinutes: activities.reduce(
+          (sum, a) => sum + a.durationMinutes,
+          0,
+        ),
+        activities: activities.length,
+        deepWorkMinutes: sessions.reduce(
+          (sum, s) => sum + s.durationMinutes,
+          0,
+        ),
+        deepWorkSessions: sessions.length,
+        daysSinceLastWork: lastWork
+          ? Math.floor((now - lastWork) / (24 * 60 * MINUTE))
+          : null,
+      },
+      weeklyRateNeeded:
+        digest.daysLeft > 0 && digest.pace !== 'Completed'
+          ? Math.round((Math.abs(remaining) / (digest.daysLeft / 7)) * 10) / 10
+          : null,
+      recentUpdates: goal.progressUpdates.slice(-5).map((u) => ({
+        date: u.date.toISOString().slice(0, 10),
+        value: Math.round(u.currentValue * 100) / 100,
+      })),
+    };
   }
 
   async getStrategicStatus(userId: string) {
@@ -215,65 +358,67 @@ export class AIService {
         weaknesses: [],
         recommendations: [],
         priorityActions: [],
-        motivationalMessage: 'Save a Morning Check-in on more days to unlock analysis.',
+        motivationalMessage:
+          'Save a Morning Check-in on more days to unlock analysis.',
       };
     }
 
-    this.logger.log(`AI Request Started: Strategic Coach for user ${userId}`);
-    await this.checkRateLimit(userId);
-    const requestType = AIRequestType.STRATEGIC_COACH;
-    const context = await this.contextService.getStrategicContext(userId, STRATEGIC_REQUIRED_DAYS);
-    const prompt = buildStrategicPrompt(context, customQuestion);
-
-    try {
-      const rawText = await this.geminiService.callGemini(prompt);
-      await this.logUsage(userId, requestType, true);
-      const parsed = this.parser.parse(rawText);
-      return this.formatResponse(parsed, false);
-    } catch (err) {
-      await this.logUsage(userId, requestType, false);
-      return this.handleFallback(err, context, requestType, 'STRATEGIC_COACH');
-    }
+    const context = await this.contextService.getStrategicContext(
+      userId,
+      STRATEGIC_REQUIRED_DAYS,
+    );
+    return this.memo(
+      `strategic:${userId}:${this.fingerprint(context, customQuestion ?? '')}`,
+      CACHE_TTL_MS.strategic,
+      () =>
+        this.runAI({
+          userId,
+          requestType: AIRequestType.STRATEGIC_COACH,
+          prompt: buildStrategicPrompt(context, customQuestion),
+          fallback: () =>
+            this.fallbackService.fromCoachDigest(context, 'strategic'),
+          enforceLimit: true,
+        }),
+    );
   }
 
-  async getChatCoach(userId: string, message: string, history?: string[], chatId?: string) {
-    this.logger.log(`AI Request Started: Chat Coach for user ${userId}`);
+  async getChatCoach(
+    userId: string,
+    message: string,
+    history?: string[],
+    chatId?: string,
+  ) {
     if (chatId) {
       await this.assertChatOwnership(userId, chatId);
     }
-    await this.checkRateLimit(userId);
-    const requestType = AIRequestType.CHAT;
     const context = await this.contextService.getChatContext(userId);
-    
-    const prunedHistory = history ? history.slice(-12) : [];
-    const prompt = buildChatPrompt(context, message, prunedHistory);
+    const response = await this.runAI({
+      userId,
+      requestType: AIRequestType.CHAT,
+      prompt: buildChatPrompt(
+        context,
+        message,
+        history ? history.slice(-12) : [],
+      ),
+      fallback: () => this.fallbackService.fromCoachDigest(context, 'chat'),
+      enforceLimit: true,
+    });
 
-    try {
-      const rawText = await this.geminiService.callGemini(prompt);
-      await this.logUsage(userId, requestType, true);
-      const parsed = this.parser.parse(rawText);
-
-      // Save messages in DB if chatId exists
-      if (chatId) {
-        await this.prisma.$transaction([
-          this.prisma.message.create({
-            data: { chatId, role: 'user', content: message },
-          }),
-          this.prisma.message.create({
-            data: { chatId, role: 'ai', content: parsed.summary },
-          }),
-          this.prisma.chat.update({
-            where: { id: chatId },
-            data: { updatedAt: new Date() },
-          }),
-        ]);
-      }
-
-      return this.formatResponse(parsed, false);
-    } catch (err) {
-      await this.logUsage(userId, requestType, false);
-      return this.handleFallback(err, context, requestType, 'CHAT');
+    if (chatId) {
+      await this.prisma.$transaction([
+        this.prisma.message.create({
+          data: { chatId, role: 'user', content: message },
+        }),
+        this.prisma.message.create({
+          data: { chatId, role: 'ai', content: response.summary },
+        }),
+        this.prisma.chat.update({
+          where: { id: chatId },
+          data: { updatedAt: new Date() },
+        }),
+      ]);
     }
+    return response;
   }
 
   async getUserChats(userId: string) {

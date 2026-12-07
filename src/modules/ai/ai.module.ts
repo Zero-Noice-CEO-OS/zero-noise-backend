@@ -8,9 +8,10 @@ import { AIResponseParser } from '../../shared/parsers/ai-response.parser';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { ReviewsModule } from '../reviews/reviews.module';
 import { DeepWorkModule } from '../deep-work/deep-work.module';
+import { GoalsModule } from '../goals/goals.module';
 
 @Module({
-  imports: [DashboardModule, ReviewsModule, DeepWorkModule],
+  imports: [DashboardModule, ReviewsModule, DeepWorkModule, GoalsModule],
   controllers: [AIController],
   providers: [
     AIService,

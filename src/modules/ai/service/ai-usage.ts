@@ -4,7 +4,8 @@ import { PrismaService } from '../../../prisma/prisma.service';
 export const DAILY_AI_PROMPT_LIMIT = 20;
 
 /**
- * Prompts used today and the daily limit. The AI Coach (/ai/usage, rate limiting)
+ * Prompts used today (successful AI answers only, so failed or fallback calls never use up
+ * the allowance) and the daily limit. The AI Coach (/ai/usage, rate limiting)
  * and the Subscription page both read this, so they always show the same numbers.
  */
 export async function getDailyAiUsage(
@@ -15,7 +16,7 @@ export async function getDailyAiUsage(
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
   const count = await prisma.aIUsageLog.count({
-    where: { userId, createdAt: { gte: startOfToday } },
+    where: { userId, success: true, createdAt: { gte: startOfToday } },
   });
   return { count, limit: DAILY_AI_PROMPT_LIMIT };
 }

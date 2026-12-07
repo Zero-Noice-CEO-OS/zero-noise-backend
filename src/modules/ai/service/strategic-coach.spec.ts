@@ -5,23 +5,27 @@ import { AIContextService } from '../../../shared/services/ai-context.service';
 import { AIFallbackService } from '../../../shared/services/ai-fallback.service';
 import { AIService } from './ai.service';
 import { GeminiService } from './gemini.service';
+import { GoalsService } from '../../goals/service/goals.service';
 
 describe('Strategic Mode eligibility', () => {
   const countDays = jest.fn();
   const countUsage = jest.fn().mockResolvedValue(0);
   const logUsage = jest.fn();
   const getStrategicContext = jest.fn().mockResolvedValue({});
-  const callGemini = jest.fn().mockResolvedValue('{"summary":"A strategic pattern."}');
+  const generate = jest.fn().mockResolvedValue({
+    text: '{"summary":"A strategic pattern."}', providerId: 'gemini-primary', model: 'gemini-2.5-flash', durationMs: 900,
+  });
   const service = new AIService(
     {
       dailyLog: { count: countDays },
       aIUsageLog: { count: countUsage, create: logUsage },
     } as unknown as PrismaService,
     { getStrategicContext } as unknown as AIContextService,
-    { callGemini } as unknown as GeminiService,
+    { generate } as unknown as GeminiService,
     {} as AIFallbackService,
     new AIResponseParser(),
     new ConfigService(),
+    {} as GoalsService,
   );
 
   beforeEach(() => jest.clearAllMocks());
@@ -41,7 +45,7 @@ describe('Strategic Mode eligibility', () => {
       where: { userId: 'user-1', date: { lte: expect.any(Date) } },
     });
     expect(countUsage).not.toHaveBeenCalled();
-    expect(callGemini).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it('returns current progress without charging AI usage when locked', async () => {
@@ -53,7 +57,7 @@ describe('Strategic Mode eligibility', () => {
     });
     expect(countUsage).not.toHaveBeenCalled();
     expect(getStrategicContext).not.toHaveBeenCalled();
-    expect(callGemini).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it('runs strategic analysis at the threshold', async () => {
@@ -63,7 +67,7 @@ describe('Strategic Mode eligibility', () => {
       summary: 'A strategic pattern.',
     });
     expect(getStrategicContext).toHaveBeenCalledWith('user-1', 30);
-    expect(callGemini).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledTimes(1);
     expect(logUsage).toHaveBeenCalledTimes(1);
   });
 });

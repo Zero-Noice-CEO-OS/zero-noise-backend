@@ -424,19 +424,6 @@ export class GoalsService {
       };
     });
 
-    const timeRemaining = new Date(goal.deadline).getTime() - new Date().getTime();
-    const daysRemaining = Math.max(0, Math.ceil(timeRemaining / (1000 * 60 * 60 * 24)));
-    
-    // Dynamic data-driven AI coaching insights
-    let aiInsight = `You're on track to achieve "${goal.title}" by ${new Date(goal.deadline).toLocaleDateString()}. Maintain your current execution velocity.`;
-    if (paceInfo.calculatedStatus === 'Behind Schedule' || paceInfo.calculatedStatus === 'At Risk') {
-      aiInsight = `WARNING: "${goal.title}" is currently ${paceInfo.paceOutput}. Log at least 2.5 hours of Deep Work every week to reach your target by the deadline (${daysRemaining} days left).`;
-    } else if (paceInfo.calculatedStatus === 'Overdue') {
-      aiInsight = `Deadline has passed for "${goal.title}" (${paceInfo.paceOutput}). Review execution bottlenecks and reschedule or archive this goal.`;
-    } else if (paceInfo.calculatedStatus === 'Completed') {
-      aiInsight = `Congratulations! You achieved "${goal.title}" ahead of the target deadline. Archiving it will lock its statistics.`;
-    }
-
     return {
       ...goal,
       currentValue: roundedCurrentValue,
@@ -448,7 +435,6 @@ export class GoalsService {
       timeline: timelinePoints,
       metricHistory,
       recentUpdates,
-      aiInsight,
     };
   }
 

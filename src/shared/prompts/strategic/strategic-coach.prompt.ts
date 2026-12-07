@@ -1,25 +1,14 @@
+import { GROUNDING_RULES, JSON_SHAPE, data } from '../coach-rules';
+
 export function buildStrategicPrompt(
-  context: any,
+  context: unknown,
   customQuestion?: string,
 ): string {
-  return `You are the Zero Noise CEO AI Coach.
-Strategic context:
-${JSON.stringify(context, null, 2)}
-
-${customQuestion ? `User's strategic focus question: ${customQuestion}` : ''}
-
-Please analyze the user's overall system dynamics, capability scores, goal trajectories, and focus shares.
-Provide strategic advice.
-
-Output format:
-Return ONLY a valid JSON object matching this structure:
-{
-  "summary": "High-level strategic analysis...",
-  "strengths": ["Systemic capabilities and leverage points..."],
-  "weaknesses": ["Core risks, waste bottlenecks, and skills issues..."],
-  "recommendations": ["Sustained strategic recommendations..."],
-  "priorityActions": ["Strategic priority items (next 30-90 days)..."],
-  "motivationalMessage": "A CEO-level reminder on strategic execution..."
-}
-`;
+  return `You are the Zero Noise CEO AI Coach in Strategic Mode.
+${data(context)}
+${customQuestion ? `The user's strategic question (answer it directly in the summary): ${JSON.stringify(customQuestion)}` : ''}
+Focus: 30-day patterns in dailyScores, where time goes (byCategory, highValuePct, noisePct vs the previous period), goal trajectories and skills.
+priorityActions = strategic moves for the next 30-90 days.
+${GROUNDING_RULES}
+${JSON_SHAPE}`;
 }

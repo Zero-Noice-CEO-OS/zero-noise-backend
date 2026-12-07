@@ -15,7 +15,7 @@ describe('Subscription usage counts', () => {
   const subscriptions = new SubscriptionService(prisma as unknown as PrismaService, {} as never);
   const ai = new AIService(
     prisma as unknown as PrismaService,
-    {} as never, {} as never, {} as never, {} as never, {} as never,
+    {} as never, {} as never, {} as never, {} as never, {} as never, {} as never,
   );
 
   beforeEach(() => jest.clearAllMocks());

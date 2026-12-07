@@ -12,6 +12,13 @@ import { UpdateReviewDto } from '../dto/update-review.dto';
 import { GetReviewsQueryDto } from '../dto/get-reviews-query.dto';
 import { ReviewContextService } from '../../../shared/services/review-context.service';
 import { GeminiService } from '../../ai/service/gemini.service';
+import { AIFallbackService } from '../../../shared/services/ai-fallback.service';
+import { AIResponseParser } from '../../../shared/parsers/ai-response.parser';
+import { buildCoachDigest, buildPeriodDigest } from '../../../shared/services/ai-context.service';
+import { CoachDigest, PeriodDigest } from '../../../shared/services/ai-digest';
+import { buildDailyReviewPrompt } from '../../../shared/prompts/review/daily-review.prompt';
+import { buildWeeklyReviewPrompt } from '../../../shared/prompts/review/weekly-review.prompt';
+import { buildMonthlyReviewPrompt } from '../../../shared/prompts/review/monthly-review.prompt';
 import {
   getPaginationOptions,
   createPaginatedResponse,
@@ -27,6 +34,8 @@ export class ReviewsService {
     private prisma: PrismaService,
     private contextService: ReviewContextService,
     private geminiService: GeminiService,
+    private fallbackService: AIFallbackService,
+    private parser: AIResponseParser,
   ) {}
 
   /** Local-midnight key shared with DailyLog rows, CEO score and review context. */
@@ -93,70 +102,34 @@ export class ReviewsService {
     }
   }
 
-  async generateWithAI(type: ReviewType, date: Date, context: any, reflectionAnswers?: any) {
-    let prompt = '';
-    if (type === ReviewType.Daily) {
-      prompt = `You are the Zero Noise CEO AI Coach, an elite executive performance advisor.
-Analyze today's performance context for the user:
-Context Data: ${JSON.stringify(context, null, 2)}
-User Reflection Answers: ${JSON.stringify(reflectionAnswers, null, 2)}
-
-Provide a clear, high-level analysis of today's progress and productivity.
-Return ONLY a valid JSON object matching this structure:
-{
-  "summary": "Detailed performance summary for the day (coaching summary)...",
-  "strengths": ["Key accomplishments / Wins from today..."],
-  "weaknesses": ["Misses, focus gaps, waste blocks..."],
-  "recommendations": ["Actionable suggestions/refinements for tomorrow..."],
-  "priorityActions": ["Top tasks to schedule for tomorrow..."],
-  "motivationalMessage": "Short unique encouraging closing signature..."
-}`;
-    } else if (type === ReviewType.Weekly) {
-      prompt = `You are the Zero Noise CEO AI Coach.
-Analyze the user's weekly performance context:
-Context Data: ${JSON.stringify(context, null, 2)}
-
-Provide a clear analysis of weekly trends and milestones.
-Return ONLY a valid JSON object matching this structure:
-{
-  "summary": "Detailed weekly performance summary...",
-  "strengths": ["Weekly successes and strong categories (Wins)..."],
-  "weaknesses": ["Persistent bottlenecks, goals missed (Misses)..."],
-  "recommendations": ["Strategic planning adjustments and performance trends (Trends)..."],
-  "priorityActions": ["Strategic Recommendations: Actionable next steps..."],
-  "motivationalMessage": "End of week reflection and support..."
-}`;
-    } else {
-      prompt = `You are the Zero Noise CEO AI Coach.
-Analyze the user's monthly performance context:
-Context Data: ${JSON.stringify(context, null, 2)}
-
-Provide a clear analysis of monthly growth trajectories, CEO score trend, goal completions, and skill practice.
-Return ONLY a valid JSON object matching this structure:
-{
-  "summary": "Detailed monthly performance summary...",
-  "strengths": ["Monthly key wins and sustained habits (Wins)..."],
-  "weaknesses": ["Long-term bottlenecks or capability deficiencies (Misses)..."],
-  "recommendations": ["Monthly growth trends and skill practice analytics (Trends)..."],
-  "priorityActions": ["Strategic Recommendations: Actionable adjustments for next month's goals..."],
-  "motivationalMessage": "End of month validation and inspiration..."
-}`;
-    }
+  /**
+   * Real AI review from a compact digest of the user's data, through the 3-key failover.
+   * If every key fails, the review is written from the same numbers instead of generic text.
+   */
+  async generateWithAI(userId: string, type: ReviewType, logDate: Date, reflectionAnswers?: Record<string, string>) {
+    const digest =
+      type === ReviewType.Daily
+        ? await buildCoachDigest(this.prisma, userId, logDate)
+        : await buildPeriodDigest(this.prisma, userId, type === ReviewType.Weekly ? 7 : 30, logDate);
+    const hasReflection = reflectionAnswers && Object.values(reflectionAnswers).some(Boolean);
+    const context = hasReflection ? { ...digest, reflection: reflectionAnswers } : digest;
+    const prompt =
+      type === ReviewType.Daily ? buildDailyReviewPrompt(context)
+        : type === ReviewType.Weekly ? buildWeeklyReviewPrompt(context)
+          : buildMonthlyReviewPrompt(context);
+    const fallback = () =>
+      type === ReviewType.Daily
+        ? this.fallbackService.fromCoachDigest(digest as CoachDigest, 'review')
+        : this.fallbackService.fromPeriodDigest(digest as PeriodDigest, type === ReviewType.Weekly ? 'week' : 'month');
 
     try {
-      const rawText = await this.geminiService.callGemini(prompt);
-      const cleanJson = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
-      return JSON.parse(cleanJson);
+      const generation = await this.geminiService.generate(prompt);
+      const parsed = this.parser.tryParse(generation.text);
+      if (!parsed) throw new Error(`Unreadable JSON from ${generation.providerId}`);
+      return { ...parsed, aiProvider: generation.providerId, fallbackUsed: false };
     } catch (err) {
-      this.logger.error(`Failed to generate AI review summary: ${err.message}`);
-      return {
-        summary: `Performance review generated for ${date.toDateString()}.`,
-        strengths: ["Completed scheduled tasks"],
-        weaknesses: ["None identified"],
-        recommendations: ["Maintain current momentum"],
-        priorityActions: ["Continue logging logs"],
-        motivationalMessage: "Keep up the excellent focus!"
-      };
+      this.logger.warn(`${type} review written from user data: ${err instanceof Error ? err.message : String(err)}`);
+      return { ...fallback(), fallbackUsed: true };
     }
   }
 
@@ -280,19 +253,22 @@ Return ONLY a valid JSON object matching this structure:
       tomorrowPriorities: dto.tomorrowPriorities || '',
     };
 
-    const aiResponse = await this.generateWithAI(dto.type, logDate, contextData, reflectionAnswers);
-    
+    const generated = await this.generateWithAI(userId, dto.type, logDate, reflectionAnswers);
+
     // Inject stats
-    aiResponse.stats = {
-      ceoScore: Math.round(totalCeoScore),
-      energy: Math.round(avgEnergy * 10) / 10,
-      deepWorkTotalMinutes,
-      deepWorkSessionCount,
-      activitiesLogged: contextData.activities?.length || 0,
-      goalsAdvanced: goalsAdvancedCount,
-      skillPracticeCount,
+    const aiResponse = {
+      ...generated,
+      stats: {
+        ceoScore: Math.round(totalCeoScore),
+        energy: Math.round(avgEnergy * 10) / 10,
+        deepWorkTotalMinutes,
+        deepWorkSessionCount,
+        activitiesLogged: contextData.activities?.length || 0,
+        goalsAdvanced: goalsAdvancedCount,
+        skillPracticeCount,
+      },
+      reflection: reflectionAnswers,
     };
-    aiResponse.reflection = reflectionAnswers;
 
     const review = await this.prisma.review.create({
       data: {

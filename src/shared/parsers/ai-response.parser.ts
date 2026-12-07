@@ -20,6 +20,19 @@ interface ParsedAIResponse {
 
 @Injectable()
 export class AIResponseParser {
+  /** Parsed response, or null when the text has no usable JSON summary (treated as a failed call). */
+  tryParse(rawResponse: string): AIResponseStructure | null {
+    const match = rawResponse?.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      const parsed = JSON.parse(match[0]) as ParsedAIResponse;
+      if (typeof parsed.summary !== 'string' || !parsed.summary.trim()) return null;
+    } catch {
+      return null;
+    }
+    return this.parse(match[0]);
+  }
+
   parse(rawResponse: string): AIResponseStructure {
     const fallback: AIResponseStructure = {
       summary:
@@ -60,7 +73,7 @@ export class AIResponseParser {
         : [];
       const recommendationsVal = Array.isArray(parsed.recommendations)
         ? parsed.recommendations.map(String)
-        : fallback.recommendations;
+        : [];
       const priorityActionsVal = Array.isArray(parsed.priorityActions)
         ? parsed.priorityActions.map(String)
         : [];

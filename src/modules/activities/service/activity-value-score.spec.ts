@@ -23,8 +23,8 @@ describe('Activity Value Score (1-5)', () => {
     new ActivityAutoCategorizationService(),
   );
   const base = { title: 'Investor call', category: ActivityCategory.Sell, durationMinutes: 30 };
-  const errorsFor = async (cls: typeof CreateActivityDto | typeof UpdateActivityDto, body: object) =>
-    (await validate(plainToInstance(cls, body))).map((e) => e.property);
+  const errorsFor = async (cls: new () => object, body: object) =>
+    (await validate(plainToInstance(cls, body) as object)).map((e) => e.property);
 
   beforeEach(() => jest.clearAllMocks());
 

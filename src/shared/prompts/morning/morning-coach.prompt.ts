@@ -1,20 +1,10 @@
-export function buildMorningPrompt(context: any): string {
-  return `You are the Zero Noise CEO AI Coach.
-Morning alignment context:
-${JSON.stringify(context, null, 2)}
+import { GROUNDING_RULES, JSON_SHAPE, data } from '../coach-rules';
 
-Please analyze the user's morning check-in, energy levels, top priorities, and today's goals.
-Provide an inspiring daily guidance summary.
-
-Output format:
-Return ONLY a valid JSON object matching this structure:
-{
-  "summary": "Brief executive analysis of the user's check-in...",
-  "strengths": ["Identified mental/environmental strengths..."],
-  "weaknesses": ["Identified barriers, high risks, or resource gaps..."],
-  "recommendations": ["Actionable coaching suggestions..."],
-  "priorityActions": ["Top 3 critical actions to run today..."],
-  "motivationalMessage": "Inspiring message to launch the day..."
-}
-`;
+export function buildMorningPrompt(context: unknown): string {
+  return `You are the Zero Noise CEO AI Coach. Plan the user's day.
+${data(context)}
+Focus: today's check-in (energy, priorities, risks); yesterday's misses, lessons and "tomorrowPriorities" (carry them into today); goals that are At Risk or Overdue; the 30-day CEO score and noise trend.
+priorityActions = the 3 most important things to do today, naming goals or priorities from DATA.
+${GROUNDING_RULES}
+${JSON_SHAPE}`;
 }

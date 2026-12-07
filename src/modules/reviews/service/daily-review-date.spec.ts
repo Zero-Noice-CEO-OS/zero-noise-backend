@@ -3,6 +3,8 @@ import { ReviewType } from '@prisma/client';
 import { DateUtil } from '../../../common/utils/date.util';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ReviewsService } from './reviews.service';
+import { AIFallbackService } from '../../../shared/services/ai-fallback.service';
+import { AIResponseParser } from '../../../shared/parsers/ai-response.parser';
 
 describe('Daily review date and energy', () => {
   const morningCheckIn = { id: 'log-1', energy: 8, ceoScore: 64 };
@@ -15,18 +17,28 @@ describe('Daily review date and energy', () => {
     dailyLog: {
       findUnique: jest.fn().mockResolvedValue(morningCheckIn),
       upsert: jest.fn().mockResolvedValue(morningCheckIn),
+      findMany: jest.fn().mockResolvedValue([]),
     },
+    activity: { findMany: jest.fn().mockResolvedValue([]) },
+    deepWorkSession: { findMany: jest.fn().mockResolvedValue([]) },
+    goal: { findMany: jest.fn().mockResolvedValue([]) },
+    skill: { findMany: jest.fn().mockResolvedValue([]) },
+    skillEntry: { count: jest.fn().mockResolvedValue(0) },
   };
   const contextService = {
     getDailyContext: jest.fn().mockResolvedValue({
       dailyLog: morningCheckIn, activities: [], deepWorkSessions: [], skillEntries: [],
     }),
   };
-  const gemini = { callGemini: jest.fn().mockResolvedValue('{"summary":"ok"}') };
+  const gemini = {
+    generate: jest.fn().mockResolvedValue({ text: '{"summary":"ok"}', providerId: 'gemini-primary', model: 'm', durationMs: 1 }),
+  };
   const service = new ReviewsService(
     prisma as unknown as PrismaService,
     contextService as never,
     gemini as never,
+    new AIFallbackService(),
+    new AIResponseParser(),
   );
 
   beforeEach(() => jest.clearAllMocks());

@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Get, Patch, Delete, Param, UseGuards } from '@nestjs/common';
+import { Body, Controller, Post, Get, Patch, Delete, Param, ParseUUIDPipe, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -91,6 +91,21 @@ export class AIController {
     @Body() dto: ChatDto,
   ) {
     return this.aiService.getChatCoach(userId, dto.message, dto.history, dto.chatId);
+  }
+
+  @Get('dashboard-insight')
+  @ApiOperation({ summary: "AI Coach insight for the Dashboard, grounded in today's data" })
+  async getDashboardInsight(@CurrentUser('id') userId: string) {
+    return this.aiService.getDashboardInsight(userId);
+  }
+
+  @Get('goals/:id/insight')
+  @ApiOperation({ summary: 'AI analysis of one goal: pace, deadline, linked work and next steps' })
+  async getGoalInsight(
+    @CurrentUser('id') userId: string,
+    @Param('id', ParseUUIDPipe) goalId: string,
+  ) {
+    return this.aiService.getGoalInsight(userId, goalId);
   }
 
   @Get('usage')
