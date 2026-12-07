@@ -45,6 +45,7 @@ model User {
   benchmarkOptIn          BenchmarkOptIn?
   wearableReadings        WearableReading[]
   meetingSummaries        MeetingSummary[]
+  teamBillingOrders       TeamBillingOrder[]
 
   @@index([email])
 }
@@ -104,8 +105,18 @@ model Invoice {
   taxAmount     Int      // In Paise
   status        String   // 'paid' | 'failed'
   razorpayId    String?  @unique
+  teamId        String?  @db.Uuid
+  teamName      String?
+  seatCount     Int?
+  billingCycle  String?
+  creditAmount  Int?
+  periodStart   DateTime?
+  periodEnd     DateTime?
   createdAt     DateTime @default(now())
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team          Team?    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@index([teamId])
 }
 
 model UserPreference {
@@ -309,6 +320,48 @@ model Team {
   members   TeamMember[]
   invites   TeamInvite[]
   goals     TeamGoal[]
+  subscription TeamSubscription?
+  checkoutOrders TeamBillingOrder[]
+  invoices Invoice[]
+}
+
+model TeamSubscription {
+  teamId       String   @id @db.Uuid
+  plan         String
+  billingCycle String
+  seats        Int
+  renewalSeats Int?
+  unitAmount   Int
+  startedAt    DateTime
+  expiresAt    DateTime
+  version      Int      @default(1)
+  team         Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+}
+
+model TeamBillingOrder {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @db.Uuid
+  teamId              String   @db.Uuid
+  teamName            String
+  plan                String
+  billingCycle        String
+  seats               Int
+  unitAmount          Int
+  subtotal            Int
+  tax                 Int
+  credit              Int
+  subscriptionVersion Int?
+  periodStart         DateTime
+  periodEnd           DateTime
+  validUntil          DateTime
+  razorpayOrderId      String?  @unique
+  paymentId           String?  @unique
+  fulfilledAt          DateTime?
+  createdAt           DateTime @default(now())
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team                Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, validUntil])
 }
 
 model TeamMember {

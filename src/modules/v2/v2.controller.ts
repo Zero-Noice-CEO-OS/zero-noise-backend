@@ -148,6 +148,11 @@ export class V2Controller {
     return this.teams.shareGoal(userId, input(id, teamId), input(z.object({ goalId: id }), body).goalId);
   }
 
+  @Delete('teams/:id/members/:memberId')
+  removeMember(@CurrentUser('id') userId: string, @Param('id') teamId: string, @Param('memberId') memberId: string) {
+    return this.teams.removeMember(userId, input(id, teamId), input(id, memberId));
+  }
+
   @Get('benchmark')
   getBenchmark(@CurrentUser('id') userId: string) {
     return this.benchmarks.get(userId);

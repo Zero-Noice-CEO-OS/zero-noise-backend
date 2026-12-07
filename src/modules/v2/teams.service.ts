@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Prisma, TeamRole } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { checkAvailableSeat, lockTeam } from './team-seats';
 
 export function requireTeamAccess(role: TeamRole | undefined, ownerOnly = false) {
   if (!role || (ownerOnly && role !== TeamRole.Owner)) {
@@ -36,7 +37,7 @@ export class TeamsService {
       where: { id: teamId },
       select: {
         id: true, name: true,
-        members: { select: { role: true, user: { select: { name: true } } } },
+        members: { select: { userId: true, role: true, user: { select: { name: true } } } },
         goals: {
           orderBy: { sharedAt: 'desc' },
           select: { goal: { select: {
@@ -71,10 +72,23 @@ export class TeamsService {
       if (!invite || invite.email !== user.email.toLowerCase()) {
         throw new NotFoundException('No invite for this account.');
       }
+      await lockTeam(tx, invite.teamId);
       const key = { teamId: invite.teamId, userId };
       const existing = await tx.teamMember.findUnique({ where: { teamId_userId: key } });
       if (existing) return { teamId: invite.teamId };
       const now = new Date();
+      const [subscription, memberCount, pending] = await Promise.all([
+        tx.teamSubscription.findUnique({ where: { teamId: invite.teamId } }),
+        tx.teamMember.count({ where: { teamId: invite.teamId } }),
+        tx.teamBillingOrder.findFirst({
+          where: { teamId: invite.teamId, fulfilledAt: null, validUntil: { gt: now } },
+          select: { seats: true },
+        }),
+      ]);
+      checkAvailableSeat(subscription, memberCount, now);
+      if (pending && memberCount >= pending.seats) {
+        throw new ForbiddenException('Wait for the open checkout or ask the team owner for more seats.');
+      }
       const claimed = await tx.teamInvite.updateMany({
         where: { tokenHash: invite.tokenHash, usedAt: null, expiresAt: { gt: now } },
         data: { usedAt: now },
@@ -83,6 +97,18 @@ export class TeamsService {
       // An existing owner can also receive an invitation without changing their role.
       await tx.teamMember.upsert({ where: { teamId_userId: key }, create: key, update: {} });
       return { teamId: invite.teamId };
+    });
+  }
+
+  async removeMember(userId: string, teamId: string, memberId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockTeam(tx, teamId);
+      await this.member(tx, userId, teamId, true);
+      const deleted = await tx.teamMember.deleteMany({
+        where: { teamId, userId: memberId, role: TeamRole.Member },
+      });
+      if (!deleted.count) throw new NotFoundException('Removable team member not found.');
+      return { removed: true };
     });
   }
 

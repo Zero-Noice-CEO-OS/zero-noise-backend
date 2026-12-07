@@ -9,6 +9,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { EmailNotificationService } from '../../notifications/service/email-notification.service';
 import { PurchaseSubscriptionDto } from '../dto/subscription.dto';
 import * as crypto from 'crypto';
+import { isTeamPlan } from '../billing/team-pricing';
 
 @Injectable()
 export class SubscriptionService {
@@ -121,6 +122,7 @@ export class SubscriptionService {
   }
 
   async purchaseSubscription(userId: string, dto: PurchaseSubscriptionDto) {
+    if (isTeamPlan(dto.planName)) throw new BadRequestException('Use team billing for organization plans.');
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
@@ -233,6 +235,7 @@ export class SubscriptionService {
   }
 
   async calculateProratedDiff(userId: string, targetPlan: string, cycle: string) {
+    if (isTeamPlan(targetPlan)) throw new BadRequestException('Use team billing for organization plans.');
     const sub = await this.prisma.subscription.findUnique({ where: { userId } });
     if (!sub || sub.status !== 'active') {
       return { diff: 0, msg: 'No active plan. Shifting straight to full charge.' };
