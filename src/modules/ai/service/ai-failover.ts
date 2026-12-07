@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 /**
  * Multi-key AI failover: Primary Gemini key -> Secondary Gemini key -> Groq.
@@ -15,7 +15,7 @@ export type AIFailureKind =
 /** How long a key is skipped after each kind of failure. */
 export const AI_COOLDOWN_MS: Record<AIFailureKind, number> = {
   quota: 15 * 60_000, // quota / credits / rate limit
-  auth: 6 * 60 * 60_000, // invalid, revoked or unauthorised key
+  auth: 6 * 60 * 60_000, // invalid/revoked key, or a model this key cannot use (404)
   timeout: 60_000, // slow or hung provider
   transient: 30_000, // 5xx, network, empty reply
   bad_request: 0, // the request itself was rejected; the key is fine
@@ -82,6 +82,7 @@ export function classifyAIError(err: unknown): AIFailureKind {
   if (
     status === 401 ||
     status === 403 ||
+    status === 404 ||
     /api.?key|unauthori[sz]ed|permission|forbidden|invalid.*key/.test(msg)
   ) {
     return 'auth';
@@ -206,10 +207,12 @@ export function createGeminiProvider(
   timeoutMs: number,
 ): AIKeyProvider {
   const client = new GoogleGenAI({ apiKey });
-  // Gemini 2.5 Flash models think by default, which adds seconds; coaching JSON does not need it.
+  // Flash models think by default, which adds seconds; coaching JSON does not need it.
   const thinkingConfig = /^gemini-2\.5-flash/.test(model)
     ? { thinkingBudget: 0 }
-    : undefined;
+    : /^gemini-3(\.\d+)?-flash/.test(model)
+      ? { thinkingLevel: ThinkingLevel.MINIMAL }
+      : undefined;
   return {
     id,
     model,
@@ -264,6 +267,8 @@ export function createGroqProvider(
           response_format: { type: 'json_object' },
           temperature: 0.6,
           max_tokens: MAX_OUTPUT_TOKENS,
+          // gpt-oss models reason before answering; low effort keeps replies under a second
+          ...(/gpt-oss/.test(model) && { reasoning_effort: 'low' }),
         }),
       });
       if (!res.ok) {
@@ -293,8 +298,8 @@ export interface AIKeyConfig {
 /** Builds the provider chain in failover order from whichever keys are configured. */
 export function buildProviderChain(config: AIKeyConfig): AIKeyProvider[] {
   const timeoutMs =
-    config.timeoutMs && config.timeoutMs > 0 ? config.timeoutMs : 8000;
-  const geminiModel = config.geminiModel || 'gemini-2.5-flash';
+    config.timeoutMs && config.timeoutMs > 0 ? config.timeoutMs : 6000;
+  const geminiModel = config.geminiModel || 'gemini-3.5-flash-lite';
   const chain: AIKeyProvider[] = [];
   if (config.geminiPrimaryKey) {
     chain.push(
@@ -320,7 +325,7 @@ export function buildProviderChain(config: AIKeyConfig): AIKeyProvider[] {
     chain.push(
       createGroqProvider(
         config.groqKey,
-        config.groqModel || 'llama-3.3-70b-versatile',
+        config.groqModel || 'openai/gpt-oss-120b',
         timeoutMs,
       ),
     );

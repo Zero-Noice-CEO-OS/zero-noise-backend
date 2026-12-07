@@ -187,6 +187,7 @@ describe('AI 3-key failover', () => {
     [{ message: 'AI request timed out after 8000ms' }, 'timeout'],
     [{ status: 503, message: 'Service unavailable' }, 'transient'],
     [{ status: 400, message: 'Invalid JSON payload' }, 'bad_request'],
+    [{ status: 404, message: 'model_not_found' }, 'auth'],
   ])('classifies %p as %s', (err, kind) => {
     expect(classifyAIError(err)).toBe(kind);
   });
@@ -206,13 +207,11 @@ describe('AI 3-key failover', () => {
   });
 
   it('reports Groq HTTP errors with their status so quota is detected', async () => {
-    const fetchImpl = jest
-      .fn()
-      .mockResolvedValue({
-        ok: false,
-        status: 429,
-        text: async () => 'rate_limit_exceeded',
-      });
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => 'rate_limit_exceeded',
+    });
     const groq = createGroqProvider(
       'key',
       'llama',
