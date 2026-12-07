@@ -13,6 +13,10 @@ import { ApiProperty } from '@nestjs/swagger';
 import { ActivityCategory } from '@prisma/client';
 import { ActivityTextDto } from './auto-categorize-activity.dto';
 
+/** Activity Value Score scale (1-5): validation, defaults, suggestions and CEO score caps use it. */
+export const VALUE_SCORE_MIN = 1;
+export const VALUE_SCORE_MAX = 5;
+
 /**
  * Special value to trigger auto-categorization on the backend.
  */
@@ -36,11 +40,11 @@ export class CreateActivityDto extends ActivityTextDto {
   @Min(1, { message: 'Duration must be greater than zero' })
   durationMinutes!: number;
 
-  @ApiProperty({ example: 4, minimum: 1, maximum: 5 })
+  @ApiProperty({ example: 4, minimum: VALUE_SCORE_MIN, maximum: VALUE_SCORE_MAX })
   @IsOptional()
   @IsInt()
-  @Min(1)
-  @Max(5)
+  @Min(VALUE_SCORE_MIN, { message: `Value score must be between ${VALUE_SCORE_MIN} and ${VALUE_SCORE_MAX}` })
+  @Max(VALUE_SCORE_MAX, { message: `Value score must be between ${VALUE_SCORE_MIN} and ${VALUE_SCORE_MAX}` })
   valueScore?: number;
 
   @ApiProperty({
