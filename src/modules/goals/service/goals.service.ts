@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -17,7 +18,7 @@ import {
   getPaginationOptions,
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
-import { GoalStatus, GoalLevel } from '@prisma/client';
+import { GoalStatus, GoalLevel, Prisma } from '@prisma/client';
 
 @Injectable()
 export class GoalsService {
@@ -75,12 +76,12 @@ export class GoalsService {
     let paceOutput = 'On Schedule';
     let calculatedStatus = 'On Track';
 
-    if (isCompleted) {
-      paceOutput = 'Completed';
-      calculatedStatus = 'Completed';
-    } else if (isArchived) {
+    if (isArchived) {
       paceOutput = 'Archived';
       calculatedStatus = 'Archived';
+    } else if (isCompleted) {
+      paceOutput = 'Completed';
+      calculatedStatus = 'Completed';
     } else if (now > new Date(goal.deadline)) {
       const overdueMs = now.getTime() - new Date(goal.deadline).getTime();
       const overdueDays = Math.max(1, Math.round(overdueMs / (1000 * 60 * 60 * 24)));
@@ -227,6 +228,9 @@ export class GoalsService {
           nextAction: dto.nextAction || null,
         }),
         progress,
+        status: goal.status === GoalStatus.Archived
+          ? GoalStatus.Archived
+          : progress >= 100 ? GoalStatus.Completed : GoalStatus.Active,
       },
     });
 
@@ -258,6 +262,9 @@ export class GoalsService {
     if (goal.userId !== userId) {
       throw new ForbiddenException('Access denied');
     }
+    if (goal.status === GoalStatus.Archived) {
+      throw new BadRequestException('Archived goals cannot receive progress updates.');
+    }
 
     const roundedVal = Math.round(dto.currentValue * 100) / 100;
     const previousValue = goal.currentValue;
@@ -268,24 +275,43 @@ export class GoalsService {
       goal.target,
     );
 
-    const status = progress >= 100 ? GoalStatus.Completed : goal.status;
+    const status = progress >= 100 ? GoalStatus.Completed : GoalStatus.Active;
 
     const updated = await this.prisma.goal.update({
-      where: { id },
+      where: {
+        id,
+        userId,
+        currentValue: goal.currentValue,
+        baseline: goal.baseline,
+        target: goal.target,
+        status: goal.status,
+      },
       data: {
         currentValue: roundedVal,
         progress,
         status,
+        progressUpdates: {
+          create: {
+            previousValue,
+            currentValue: roundedVal,
+            change: Math.round((roundedVal - previousValue) * 100) / 100,
+            source: 'Manual',
+          },
+        },
       },
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('This goal changed. Refresh the goal and try again.');
+      }
+      throw error;
     });
 
     this.logger.log(`Goal progress updated for: ${id}. Progress: ${progress}%`);
 
-    // Log metric update
-    await this.logProgressUpdate(id, previousValue, roundedVal, 'Manual');
-
     // Recalculate CEO Score
-    await this.ceoScoreCalculator.recalculateDailyScore(userId, new Date());
+    await this.ceoScoreCalculator.recalculateDailyScore(userId, new Date()).catch(() => {
+      this.logger.warn(`Could not refresh the CEO score after updating goal ${id}`);
+    });
 
     const paceInfo = this.calculateGoalPaceAndStatus(updated);
 
@@ -366,18 +392,12 @@ export class GoalsService {
 
     // Build timeline points from DB progress updates logs
     const timelinePoints = goal.progressUpdates.map(u => ({
+      id: u.id,
       date: u.date.toISOString().split('T')[0],
       value: Math.round(u.currentValue * 100) / 100,
-      progress: Math.min(100, Math.max(0, Math.round(((u.currentValue - goal.baseline) / Math.max(1, goal.target - goal.baseline)) * 100))),
+      progress: this.progressCalc.calculate(u.currentValue, goal.baseline, goal.target),
+      source: u.sourceId === 'Initial Baseline' ? 'Initial Baseline' : u.source,
     }));
-
-    if (timelinePoints.length === 0) {
-      timelinePoints.push({
-        date: goal.createdAt.toISOString().split('T')[0],
-        value: goal.baseline,
-        progress: 0,
-      });
-    }
 
     // Build metric history logs list
     const metricHistory = goal.progressUpdates.map(u => ({
