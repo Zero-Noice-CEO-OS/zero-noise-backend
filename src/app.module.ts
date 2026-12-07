@@ -51,7 +51,8 @@ import { V2Module } from './modules/v2/v2.module';
             !!request.url?.startsWith('/api/v1/v2/whatsapp/webhook'),
         },
         transport:
-          process.env.NODE_ENV !== 'production'
+          // no pretty-print worker in tests (logs are silent there)
+          process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test'
             ? {
                 target: 'pino-pretty',
                 options: {
@@ -61,7 +62,12 @@ import { V2Module } from './modules/v2/v2.module';
                 },
               }
             : undefined,
-        level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+        level:
+          process.env.NODE_ENV === 'production'
+            ? 'info'
+            : process.env.NODE_ENV === 'test'
+              ? 'silent'
+              : 'debug',
       },
     }),
 

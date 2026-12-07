@@ -1,14 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
-import cookieParser from 'cookie-parser';
-import helmet from 'helmet';
 import { AppModule } from './app.module';
-import { HttpExceptionFilter } from './common/filters/http-exception.filter';
-import { TransformInterceptor } from './common/interceptors/transform.interceptor';
+import { configureApp } from './app.setup';
 
 async function bootstrap() {
   // Buffer logs to ensure nestjs-pino receives all early boot logs
@@ -16,7 +12,6 @@ async function bootstrap() {
     bufferLogs: true,
     rawBody: true,
   });
-  app.useBodyParser('json', { limit: '512kb' });
 
   // Use nestjs-pino logger
   app.useLogger(app.get(Logger));
@@ -28,11 +23,8 @@ async function bootstrap() {
     'http://localhost:3000,http://localhost:3001,https://zero-noice-ceo-os.github.io';
   const allowedOrigins = allowedOriginsString.split(',').map((o) => o.trim());
 
-  // Security Headers (Helmet)
-  app.use(helmet());
-
-  // Cookie Parser
-  app.use(cookieParser());
+  // Body parser, Helmet, cookies, api/v1 prefix, validation, error filter, response envelope
+  configureApp(app);
 
   // CORS
   app.enableCors({
@@ -46,22 +38,6 @@ async function bootstrap() {
     },
     credentials: true,
   });
-
-  // Global Prefix - prefix all endpoints with api/v1
-  app.setGlobalPrefix('api/v1');
-
-  // Global Pipes (Validation)
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      transform: true,
-      forbidNonWhitelisted: true,
-    }),
-  );
-
-  // Global Filters & Interceptors
-  app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new TransformInterceptor());
 
   // Swagger Documentation configuration
   const config = new DocumentBuilder()

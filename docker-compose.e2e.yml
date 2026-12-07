@@ -1,0 +1,18 @@
+# Throwaway Postgres for the E2E suite (npm run test:e2e:db). Never point E2E tests at a real database.
+services:
+  postgres-e2e:
+    image: postgres:15-alpine
+    container_name: zero-noise-e2e-db
+    ports:
+      - '127.0.0.1:55433:5432'
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: zero_noise_e2e
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d zero_noise_e2e']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    tmpfs:
+      - /var/lib/postgresql/data
