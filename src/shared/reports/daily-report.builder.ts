@@ -6,12 +6,15 @@ export interface DailyReportContext {
   goals: number;
   skills: number;
   notifications: number;
+  reportDate: Date;
+  reportReview: unknown;
 }
 
 export function buildDailyReport(context: DailyReportContext) {
   return {
     reportType: 'Daily Performance Report',
     generatedAt: new Date().toISOString(),
+    reportDate: context.reportDate,
     sections: {
       metrics: {
         ceoScore: context.ceoScore,
@@ -20,8 +23,9 @@ export function buildDailyReport(context: DailyReportContext) {
       activities: context.activities,
       deepWork: context.deepWork,
       goals: context.goals,
-      skills: context.skills,
+      capabilityScore: context.skills,
       unreadAlerts: context.notifications,
+      review: context.reportReview,
     },
   };
 }

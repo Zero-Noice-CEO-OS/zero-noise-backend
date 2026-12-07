@@ -1,4 +1,5 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseEnumPipe, Query, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -11,6 +12,15 @@ import { AnalyticsService } from '../service/analytics.service';
 import { AnalyticsQueryDto } from '../dto/analytics-query.dto';
 import { ExecutiveSummaryDto } from '../dto/executive-summary.dto';
 import { ReportQueryDto } from '../dto/report-query.dto';
+import { ReportExportQueryDto } from '../../../shared/reports/report-export.dto';
+import { sendReport } from '../../../shared/reports/report-export';
+
+enum ReportType {
+  Daily = 'daily',
+  Weekly = 'weekly',
+  Monthly = 'monthly',
+  Executive = 'executive',
+}
 
 @ApiTags('Analytics')
 @ApiBearerAuth()
@@ -138,5 +148,23 @@ export class AnalyticsController {
   ) {
     void query;
     return this.analyticsService.getExecutiveReport(userId);
+  }
+
+  @Get('reports/:type/export')
+  @ApiOperation({ summary: 'Download a performance report as PDF, CSV, or JSON' })
+  async exportPerformanceReport(
+    @CurrentUser('id') userId: string,
+    @Param('type', new ParseEnumPipe(ReportType)) type: ReportType,
+    @Query() query: ReportExportQueryDto,
+    @Res() response: Response,
+  ) {
+    const reports = {
+      [ReportType.Daily]: () => this.analyticsService.getDailyReport(userId),
+      [ReportType.Weekly]: () => this.analyticsService.getWeeklyReport(userId),
+      [ReportType.Monthly]: () => this.analyticsService.getMonthlyReport(userId),
+      [ReportType.Executive]: () => this.analyticsService.getExecutiveReport(userId),
+    };
+    const report = await reports[type]();
+    await sendReport(response, report, report.reportType, `zero-noise-${type}-report`, query.format);
   }
 }

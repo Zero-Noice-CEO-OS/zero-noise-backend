@@ -4,20 +4,22 @@ export interface MonthlyReportContext {
   goalCompletion: { total: number; completed: number };
   focusTime: number;
   activityBreakdown: Record<string, number>;
-  reviewInsights: unknown;
+  reportPeriod: { from: Date; to: Date };
+  reportReview: unknown;
 }
 
 export function buildMonthlyReport(context: MonthlyReportContext) {
   return {
     reportType: 'Monthly Strategic Performance Report',
     generatedAt: new Date().toISOString(),
+    period: context.reportPeriod,
     sections: {
       monthlyTrends: context.monthlyTrends,
-      capabilityGrowth: context.capabilityGrowth,
+      capabilityScore: context.capabilityGrowth,
       goalCompletion: context.goalCompletion,
       totalFocusTimeMinutes: context.focusTime,
       activityBreakdown: context.activityBreakdown,
-      reviewInsights: context.reviewInsights,
+      review: context.reportReview,
     },
   };
 }

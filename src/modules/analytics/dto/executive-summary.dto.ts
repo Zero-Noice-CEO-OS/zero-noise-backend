@@ -12,8 +12,8 @@ export class ExecutiveSummaryDto {
   @ApiProperty({ example: [] })
   topWeaknesses!: string[];
 
-  @ApiProperty({ example: 85 })
-  ceoScoreAverage!: number;
+  @ApiProperty({ example: 85, type: Number, nullable: true })
+  ceoScoreAverage!: number | null;
 
   @ApiProperty({ example: 'Good' })
   goalHealth!: string;

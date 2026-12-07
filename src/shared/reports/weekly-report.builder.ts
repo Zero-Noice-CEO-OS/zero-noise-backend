@@ -4,20 +4,22 @@ export interface WeeklyReportContext {
   deepWorkTrend: Array<{ date: string; minutes: number }>;
   skillGrowth: number;
   activityDistribution: Record<string, number>;
-  reviewSummary: unknown;
+  reportPeriod: { from: Date; to: Date };
+  reportReview: unknown;
 }
 
 export function buildWeeklyReport(context: WeeklyReportContext) {
   return {
     reportType: 'Weekly System Performance Report',
     generatedAt: new Date().toISOString(),
+    period: context.reportPeriod,
     sections: {
       ceoScoreTrend: context.ceoScoreTrend,
       goalCompletion: context.goalCompletion,
       deepWorkTrend: context.deepWorkTrend,
-      skillGrowth: context.skillGrowth,
+      capabilityScore: context.skillGrowth,
       activityDistribution: context.activityDistribution,
-      latestReviewSummary: context.reviewSummary,
+      review: context.reportReview,
     },
   };
 }

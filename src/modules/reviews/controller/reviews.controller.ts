@@ -6,6 +6,7 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -14,12 +15,15 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { ReviewsService } from '../service/reviews.service';
 import { GenerateReviewDto } from '../dto/generate-review.dto';
 import { UpdateReviewDto } from '../dto/update-review.dto';
 import { GetReviewsQueryDto } from '../dto/get-reviews-query.dto';
+import { ReportExportQueryDto } from '../../../shared/reports/report-export.dto';
+import { sendReport } from '../../../shared/reports/report-export';
 
 @ApiTags('Reviews')
 @ApiBearerAuth()
@@ -54,6 +58,25 @@ export class ReviewsController {
     @Query() query: GetReviewsQueryDto,
   ) {
     return this.reviewsService.findAll(userId, query);
+  }
+
+  @Get(':id/export')
+  @ApiOperation({ summary: 'Download a saved review as PDF, CSV, or JSON' })
+  async exportReview(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Query() query: ReportExportQueryDto,
+    @Res() response: Response,
+  ) {
+    const review = await this.reviewsService.findOne(userId, id);
+    const date = review.date.toISOString().slice(0, 10);
+    await sendReport(
+      response,
+      review,
+      `${review.type} Performance Review · ${date}`,
+      `zero-noise-${review.type.toLowerCase()}-review-${date}`,
+      query.format,
+    );
   }
 
   @Get(':id')
