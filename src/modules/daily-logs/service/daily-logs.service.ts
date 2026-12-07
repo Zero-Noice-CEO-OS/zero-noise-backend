@@ -13,6 +13,7 @@ import {
   getPaginationOptions,
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
+import { DateUtil } from '../../../common/utils/date.util';
 
 @Injectable()
 export class DailyLogsService {
@@ -24,11 +25,11 @@ export class DailyLogsService {
   ) {}
 
   private parseDateString(dateStr: string): Date {
-    const parsed = new Date(dateStr);
-    if (isNaN(parsed.getTime())) {
+    const parsed = DateUtil.toLocalCalendarDate(dateStr);
+    if (!parsed) {
       throw new BadRequestException('Invalid date format');
     }
-    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    return parsed;
   }
 
   async upsertMorningCheckIn(userId: string, dto: CreateMorningCheckInDto) {

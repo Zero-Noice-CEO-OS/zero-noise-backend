@@ -16,6 +16,7 @@ import {
   getPaginationOptions,
   createPaginatedResponse,
 } from '../../../shared/pagination/pagination.util';
+import { DateUtil } from '../../../common/utils/date.util';
 import { ReviewType, ActivityCategory } from '@prisma/client';
 
 @Injectable()
@@ -28,12 +29,22 @@ export class ReviewsService {
     private geminiService: GeminiService,
   ) {}
 
+  /** Local-midnight key shared with DailyLog rows, CEO score and review context. */
   private parseDate(dateStr: string): Date {
-    const parsed = new Date(dateStr);
-    if (isNaN(parsed.getTime())) {
+    const parsed = DateUtil.toLocalCalendarDate(dateStr);
+    if (!parsed) {
       throw new BadRequestException('Invalid date format');
     }
-    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    return parsed;
+  }
+
+  /** The calendar day the user picked, stored as-is in Review.date (@db.Date). */
+  private parseReviewDate(dateStr: string): Date {
+    const parsed = DateUtil.toUtcCalendarDate(dateStr);
+    if (!parsed) {
+      throw new BadRequestException('Invalid date format');
+    }
+    return parsed;
   }
 
   private async checkDuplicateReview(
@@ -41,43 +52,19 @@ export class ReviewsService {
     type: ReviewType,
     date: Date,
   ) {
+    const [y, m, d] = [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()];
     let gte: Date;
     let lte: Date;
 
     if (type === ReviewType.Daily) {
-      gte = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-      lte = new Date(
-        date.getFullYear(),
-        date.getMonth(),
-        date.getDate(),
-        23,
-        59,
-        59,
-        999,
-      );
+      gte = new Date(Date.UTC(y, m, d));
+      lte = new Date(Date.UTC(y, m, d));
     } else if (type === ReviewType.Weekly) {
-      const day = date.getDay();
-      gte = new Date(date.getFullYear(), date.getMonth(), date.getDate() - day);
-      lte = new Date(
-        gte.getFullYear(),
-        gte.getMonth(),
-        gte.getDate() + 6,
-        23,
-        59,
-        59,
-        999,
-      );
+      gte = new Date(Date.UTC(y, m, d - date.getUTCDay()));
+      lte = new Date(Date.UTC(y, m, d - date.getUTCDay() + 6));
     } else {
-      gte = new Date(date.getFullYear(), date.getMonth(), 1);
-      lte = new Date(
-        date.getFullYear(),
-        date.getMonth() + 1,
-        0,
-        23,
-        59,
-        59,
-        999,
-      );
+      gte = new Date(Date.UTC(y, m, 1));
+      lte = new Date(Date.UTC(y, m + 1, 0));
     }
 
     const count = await this.prisma.review.count({
@@ -175,7 +162,8 @@ Return ONLY a valid JSON object matching this structure:
 
   async generate(userId: string, dto: GenerateReviewDto) {
     const logDate = this.parseDate(dto.date);
-    await this.checkDuplicateReview(userId, dto.type, logDate);
+    const reviewDate = this.parseReviewDate(dto.date);
+    await this.checkDuplicateReview(userId, dto.type, reviewDate);
 
     let totalCeoScore = 0;
     let avgEnergy = 0;
@@ -310,7 +298,7 @@ Return ONLY a valid JSON object matching this structure:
       data: {
         userId,
         type: dto.type,
-        date: logDate,
+        date: reviewDate,
         summary: aiResponse.summary,
         recommendations: JSON.stringify(aiResponse),
       },
