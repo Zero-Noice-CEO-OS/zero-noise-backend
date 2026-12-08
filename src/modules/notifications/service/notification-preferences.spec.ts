@@ -7,6 +7,7 @@ import { SendTestNotificationDto } from '../dto/send-test-notification.dto';
 import type { EmailProvider } from '../providers/email.provider';
 import type { InAppProvider } from '../providers/in-app.provider';
 import { PushProvider } from '../providers/push.provider';
+import type { NativePushProvider } from '../providers/native-push.provider';
 import type { EmailNotificationService } from './email-notification.service';
 import { NotificationDispatcherService } from './notification-dispatcher.service';
 
@@ -18,7 +19,7 @@ describe('notification test endpoint', () => {
     const dispatcher = new NotificationDispatcherService(
       {} as PrismaService, store as unknown as InAppProvider, email as unknown as EmailProvider, push,
     );
-    const controller = new NotificationsController(dispatcher, push);
+    const controller = new NotificationsController(dispatcher, push, {} as NativePushProvider);
     const validated = await new ValidationPipe({ transform: true, whitelist: true }).transform(body, {
       type: 'body',
       metatype: SendTestNotificationDto,

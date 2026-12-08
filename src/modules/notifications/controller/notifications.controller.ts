@@ -16,6 +16,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Matches, IsString, MaxLength, IsBoolean, IsOptional } from 'class-validator';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { NotificationDispatcherService } from '../service/notification-dispatcher.service';
@@ -24,6 +25,23 @@ import { SendTestNotificationDto } from '../dto/send-test-notification.dto';
 import { NotificationTemplateKey } from '../dto/create-notification.dto';
 import { BrowserPushSubscriptionDto, PushEndpointDto, PushStatusDto } from '../dto/browser-push.dto';
 import { PushProvider } from '../providers/push.provider';
+import { NativePushProvider } from '../providers/native-push.provider';
+
+class NativePushDto {
+  @IsString()
+  @MaxLength(128)
+  @Matches(/^(Expo|Exponent)PushToken\[[A-Za-z0-9_-]+\]$/)
+  token: string;
+}
+
+class NotificationPreferencePatchDto {
+  @IsOptional() @IsBoolean() morningReminder?: boolean;
+  @IsOptional() @IsBoolean() eveningReminder?: boolean;
+  @IsOptional() @IsBoolean() weeklyReminder?: boolean;
+  @IsOptional() @IsBoolean() monthlyReminder?: boolean;
+  @IsOptional() @IsBoolean() goalReminder?: boolean;
+  @IsOptional() @IsBoolean() deepWorkReminder?: boolean;
+}
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -33,11 +51,22 @@ export class NotificationsController {
   constructor(
     private readonly dispatcher: NotificationDispatcherService,
     private readonly push: PushProvider,
+    private readonly nativePush: NativePushProvider,
   ) {}
 
   @Sse('events')
   events(@CurrentUser('id') userId: string) {
     return this.dispatcher.eventsForUser(userId);
+  }
+
+  @Post('native-push')
+  subscribeNative(@CurrentUser('id') userId: string, @Body() dto: NativePushDto) {
+    return this.nativePush.subscribe(userId, dto.token);
+  }
+
+  @Delete('native-push')
+  unsubscribeNative(@CurrentUser('id') userId: string, @Body() dto: NativePushDto) {
+    return this.nativePush.unsubscribe(userId, dto.token);
   }
 
   @Post('push/status')
@@ -112,6 +141,21 @@ export class NotificationsController {
     @Query() query: NotificationQueryDto,
   ) {
     return this.dispatcher.findAll(userId, query);
+  }
+
+  @Get('preferences')
+  @ApiOperation({ summary: 'Get granular notification preferences' })
+  getPreferences(@CurrentUser('id') userId: string) {
+    return this.dispatcher.getPreferences(userId);
+  }
+
+  @Patch('preferences')
+  @ApiOperation({ summary: 'Update granular notification preferences' })
+  updatePreferences(
+    @CurrentUser('id') userId: string,
+    @Body() dto: NotificationPreferencePatchDto,
+  ) {
+    return this.dispatcher.updatePreferences(userId, dto);
   }
 
   @Patch(':id/read')

@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { SubscriptionService } from '../service/subscription.service';
-import { PurchaseSubscriptionDto, UpgradeSubscriptionDto } from '../dto/subscription.dto';
+import { PurchaseSubscriptionDto, RestoreStorePurchasesDto, UpgradeSubscriptionDto, VerifyStoreReceiptDto } from '../dto/subscription.dto';
 
 @ApiTags('Subscriptions')
 @ApiBearerAuth()
@@ -63,5 +63,23 @@ export class SubscriptionController {
     @Body() dto: { autoRenew: boolean },
   ) {
     return this.subService.toggleAutoRenew(userId, dto.autoRenew);
+  }
+
+  @Post('verify-store-receipt')
+  @ApiOperation({ summary: 'Verify Apple App Store or Google Play receipt and activate subscription' })
+  async verifyStoreReceipt(
+    @CurrentUser('id') userId: string,
+    @Body() dto: VerifyStoreReceiptDto,
+  ) {
+    return this.subService.verifyStoreReceipt(userId, dto);
+  }
+
+  @Post('restore-store-purchases')
+  @ApiOperation({ summary: 'Restore Apple App Store or Google Play purchases' })
+  async restoreStorePurchases(
+    @CurrentUser('id') userId: string,
+    @Body() dto: RestoreStorePurchasesDto,
+  ) {
+    return this.subService.restoreStorePurchases(userId, dto);
   }
 }

@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { EmailNotificationService } from '../../notifications/service/email-notification.service';
-import { PurchaseSubscriptionDto } from '../dto/subscription.dto';
+import { PurchaseSubscriptionDto, RestoreStorePurchasesDto, VerifyStoreReceiptDto } from '../dto/subscription.dto';
 import * as crypto from 'crypto';
 import { isTeamPlan } from '../billing/team-pricing';
 import { GoalStatus } from '@prisma/client';
@@ -368,5 +368,189 @@ export class SubscriptionService {
         nextRenewalAt: autoRenew ? expiresAt : null,
       },
     });
+  }
+
+  private static readonly STORE_PRODUCT_MAP: Record<string, { planName: string; billingCycle: string; price: number }> = {
+    'com.zeronoise.ceoos.starter.monthly': { planName: 'Starter', billingCycle: 'monthly', price: 499 },
+    'com.zeronoise.ceoos.founder_pro.yearly': { planName: 'Founder Pro', billingCycle: 'yearly', price: 4899 },
+    'com.zeronoise.ceoos.founder_elite.6years': { planName: 'Founder Elite', billingCycle: '6-years', price: 18999 },
+    'com.zeronoise.ceoos.lifetime_founder': { planName: 'Lifetime Founder', billingCycle: 'lifetime', price: 32999 },
+  };
+
+  private async validateStoreReceiptWithProvider(dto: {
+    platform: 'ios' | 'android';
+    productId: string;
+    transactionId: string;
+    receiptData: string;
+    purchaseToken?: string;
+    packageName?: string;
+  }): Promise<{ valid: boolean; expiresAt: Date | null; autoRenew: boolean }> {
+    if (process.env.NODE_ENV !== 'production' && process.env.ALLOW_UNVERIFIED_STORE_RECEIPT_TEST === 'true') {
+      return { valid: true, expiresAt: null, autoRenew: dto.productId.includes('starter') || dto.productId.includes('founder_pro') };
+    }
+
+    if (dto.platform === 'ios') {
+      const secret = process.env.APPLE_IAP_SHARED_SECRET;
+      if (!secret) {
+        throw new BadRequestException('Apple App Store receipt verification is not configured on this server.');
+      }
+      const verifyUrl = process.env.APPLE_IAP_USE_SANDBOX === 'true'
+        ? 'https://sandbox.itunes.apple.com/verifyReceipt'
+        : 'https://buy.itunes.apple.com/verifyReceipt';
+      let response = await fetch(verifyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 'receipt-data': dto.receiptData, password: secret, 'exclude-old-transactions': true }),
+      });
+      let body = await response.json() as { status?: number; latest_receipt_info?: Array<{ product_id?: string; transaction_id?: string; expires_date_ms?: string }> };
+      if (body.status === 21007 && verifyUrl !== 'https://sandbox.itunes.apple.com/verifyReceipt') {
+        response = await fetch('https://sandbox.itunes.apple.com/verifyReceipt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 'receipt-data': dto.receiptData, password: secret, 'exclude-old-transactions': true }),
+        });
+        body = await response.json() as typeof body;
+      }
+      if (body.status !== 0) {
+        throw new BadRequestException(`Apple receipt verification failed (status ${body.status ?? 'unknown'}).`);
+      }
+      const matched = (body.latest_receipt_info ?? []).find(
+        (item) => item.product_id === dto.productId || item.transaction_id === dto.transactionId,
+      );
+      if (!matched) {
+        throw new BadRequestException('Apple receipt does not match the requested product.');
+      }
+      const expiresMs = matched.expires_date_ms ? Number(matched.expires_date_ms) : 0;
+      return {
+        valid: true,
+        expiresAt: expiresMs > 0 ? new Date(expiresMs) : null,
+        autoRenew: expiresMs > Date.now(),
+      };
+    }
+
+    const token = process.env.GOOGLE_PLAY_ACCESS_TOKEN;
+    if (!token) {
+      throw new BadRequestException('Google Play receipt verification is not configured on this server.');
+    }
+    const pkg = dto.packageName || process.env.ANDROID_PACKAGE_NAME || 'com.zeronoise.ceoos';
+    const purchaseToken = dto.purchaseToken || dto.receiptData;
+    const isSub = dto.productId.includes('starter') || dto.productId.includes('founder_pro');
+    const url = isSub
+      ? `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(pkg)}/purchases/subscriptions/${encodeURIComponent(dto.productId)}/tokens/${encodeURIComponent(purchaseToken)}`
+      : `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(pkg)}/purchases/products/${encodeURIComponent(dto.productId)}/tokens/${encodeURIComponent(purchaseToken)}`;
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) {
+      throw new BadRequestException('Google Play purchase verification failed.');
+    }
+    const data = await response.json() as { expiryTimeMillis?: string; autoRenewing?: boolean; purchaseState?: number };
+    if (!isSub && data.purchaseState !== 0) {
+      throw new BadRequestException('Google Play purchase is not in purchased state.');
+    }
+    const expiresMs = data.expiryTimeMillis ? Number(data.expiryTimeMillis) : 0;
+    return {
+      valid: true,
+      expiresAt: expiresMs > 0 ? new Date(expiresMs) : null,
+      autoRenew: Boolean(data.autoRenewing),
+    };
+  }
+
+  async verifyStoreReceipt(userId: string, dto: VerifyStoreReceiptDto) {
+    if (isTeamPlan(dto.planName)) throw new BadRequestException('Use team billing for organization plans.');
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+
+    const mapped = SubscriptionService.STORE_PRODUCT_MAP[dto.productId];
+    if (!mapped || mapped.planName !== dto.planName) {
+      throw new BadRequestException('Unknown or mismatched store product.');
+    }
+
+    const storeRef = `${dto.platform}:${dto.transactionId}`;
+    const existingInvoice = await this.prisma.invoice.findUnique({ where: { razorpayId: storeRef } });
+    if (existingInvoice) {
+      const existingSub = await this.prisma.subscription.findUnique({ where: { userId } });
+      return { subscription: existingSub, invoice: existingInvoice, idempotent: true };
+    }
+
+    const verified = await this.validateStoreReceiptWithProvider(dto);
+    const expiresAt = verified.expiresAt ?? (() => {
+      if (mapped.planName === 'Lifetime Founder') return null;
+      const d = new Date();
+      if (mapped.planName === 'Founder Elite') d.setFullYear(d.getFullYear() + 6);
+      else if (mapped.billingCycle === 'yearly' || mapped.planName === 'Founder Pro') d.setFullYear(d.getFullYear() + 1);
+      else d.setMonth(d.getMonth() + 1);
+      return d;
+    })();
+
+    const tax = Math.round(mapped.price * 0.18);
+    const totalAmount = mapped.price + tax;
+    const invoiceNumber = `INV-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    return this.prisma.$transaction(async (tx) => {
+      const subscription = await tx.subscription.upsert({
+        where: { userId },
+        update: {
+          plan: mapped.planName,
+          billingCycle: mapped.billingCycle,
+          status: 'active',
+          startedAt: new Date(),
+          expiresAt,
+          nextRenewalAt: verified.autoRenew && expiresAt ? expiresAt : null,
+          autoRenew: verified.autoRenew,
+          razorpaySubId: storeRef,
+        },
+        create: {
+          userId,
+          plan: mapped.planName,
+          billingCycle: mapped.billingCycle,
+          status: 'active',
+          startedAt: new Date(),
+          expiresAt,
+          nextRenewalAt: verified.autoRenew && expiresAt ? expiresAt : null,
+          autoRenew: verified.autoRenew,
+          razorpaySubId: storeRef,
+        },
+      });
+      const invoice = await tx.invoice.create({
+        data: {
+          userId,
+          invoiceNumber,
+          planName: mapped.planName,
+          amountPaid: totalAmount * 100,
+          taxAmount: tax * 100,
+          status: 'paid',
+          billingCycle: mapped.billingCycle,
+          razorpayId: storeRef,
+        },
+      });
+      return { subscription, invoice };
+    });
+  }
+
+  async restoreStorePurchases(userId: string, dto: RestoreStorePurchasesDto) {
+    if (!dto.purchases.length) {
+      throw new BadRequestException('No store purchases were found to restore.');
+    }
+    const order = ['Starter', 'Founder Pro', 'Founder Elite', 'Lifetime Founder'];
+    let restored: any = null;
+    for (const item of dto.purchases) {
+      const mapped = SubscriptionService.STORE_PRODUCT_MAP[item.productId];
+      if (!mapped) continue;
+      const result = await this.verifyStoreReceipt(userId, {
+        platform: dto.platform,
+        productId: item.productId,
+        planName: mapped.planName,
+        billingCycle: mapped.billingCycle,
+        transactionId: item.transactionId,
+        receiptData: item.receiptData,
+        purchaseToken: item.purchaseToken,
+      });
+      if (!restored || order.indexOf(mapped.planName) >= order.indexOf(restored.subscription?.plan)) {
+        restored = result;
+      }
+    }
+    if (!restored) {
+      throw new BadRequestException('No matching ZERO NOISE purchases could be restored.');
+    }
+    return restored;
   }
 }

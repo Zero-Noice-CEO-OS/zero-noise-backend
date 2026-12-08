@@ -1,4 +1,5 @@
-import { IsNotEmpty, IsString, IsBoolean, IsOptional, IsNumber } from 'class-validator';
+import { IsNotEmpty, IsString, IsBoolean, IsOptional, IsIn, IsArray, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class PurchaseSubscriptionDto {
@@ -88,4 +89,62 @@ export class UpgradeSubscriptionDto {
   @IsOptional()
   @IsString()
   razorpaySignature?: string;
+}
+
+export class VerifyStoreReceiptDto {
+  @ApiProperty({ enum: ['ios', 'android'] })
+  @IsIn(['ios', 'android'])
+  platform!: 'ios' | 'android';
+
+  @ApiProperty({ example: 'com.zeronoise.ceoos.founder_pro.yearly' })
+  @IsNotEmpty()
+  @IsString()
+  productId!: string;
+
+  @ApiProperty({ example: 'Founder Pro' })
+  @IsNotEmpty()
+  @IsString()
+  planName!: string;
+
+  @ApiProperty({ example: 'yearly' })
+  @IsNotEmpty()
+  @IsString()
+  billingCycle!: string;
+
+  @ApiProperty()
+  @IsNotEmpty()
+  @IsString()
+  transactionId!: string;
+
+  @ApiProperty()
+  @IsNotEmpty()
+  @IsString()
+  receiptData!: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  purchaseToken?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  packageName?: string;
+}
+
+export class StorePurchaseItemDto {
+  @IsNotEmpty() @IsString() productId!: string;
+  @IsNotEmpty() @IsString() transactionId!: string;
+  @IsNotEmpty() @IsString() receiptData!: string;
+  @IsOptional() @IsString() purchaseToken?: string;
+}
+
+export class RestoreStorePurchasesDto {
+  @IsIn(['ios', 'android'])
+  platform!: 'ios' | 'android';
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => StorePurchaseItemDto)
+  purchases!: StorePurchaseItemDto[];
 }

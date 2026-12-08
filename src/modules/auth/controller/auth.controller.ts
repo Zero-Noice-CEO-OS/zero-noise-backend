@@ -8,6 +8,8 @@ import {
   Req,
   Res,
   BadRequestException,
+  ForbiddenException,
+  Header,
   Param,
 } from '@nestjs/common';
 import * as express from 'express';
@@ -73,6 +75,34 @@ export class AuthController {
       user: result.user,
       accessToken: result.accessToken,
     };
+  }
+
+  @Public()
+  @Post('native/login')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  async nativeLogin(@Body() dto: LoginDto, @Req() request: express.Request) {
+    this.requireNativeRequest(request);
+    const device = request.get('user-agent') || 'ZERO NOISE mobile';
+    const { user, accessToken, refreshToken } = await this.authService.login(dto, device);
+    return { user, accessToken, refreshToken };
+  }
+
+  @Public()
+  @Post('native/refresh')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  async nativeRefresh(@Body() dto: RefreshTokenDto, @Req() request: express.Request) {
+    this.requireNativeRequest(request);
+    if (!dto.refreshToken) throw new BadRequestException('Refresh token is required');
+    const { accessToken, refreshToken } = await this.authService.refresh(dto.refreshToken);
+    return { accessToken, refreshToken };
+  }
+
+  private requireNativeRequest(request: express.Request) {
+    if (request.get('origin') || request.get('sec-fetch-site')) {
+      throw new ForbiddenException('This session endpoint is for native clients');
+    }
   }
 
   @Public()

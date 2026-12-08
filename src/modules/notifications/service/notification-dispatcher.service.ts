@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  Optional,
   ForbiddenException,
   NotFoundException,
   ServiceUnavailableException,
@@ -10,6 +11,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { InAppProvider } from '../providers/in-app.provider';
 import { EmailProvider } from '../providers/email.provider';
 import { PushProvider } from '../providers/push.provider';
+import { NativePushProvider } from '../providers/native-push.provider';
 import { renderGenericTemplate } from '../templates/generic.template';
 import { renderGoalCompletedTemplate } from '../templates/goal-completed.template';
 import { renderGoalRiskTemplate } from '../templates/goal-risk.template';
@@ -32,6 +34,7 @@ export class NotificationDispatcherService {
     private inAppProvider: InAppProvider,
     private emailProvider: EmailProvider,
     private pushProvider: PushProvider,
+    @Optional() private nativePush?: NativePushProvider,
   ) {}
 
   eventsForUser(userId: string) {
@@ -49,6 +52,7 @@ export class NotificationDispatcherService {
     this.changes.next(userId);
     void this.pushProvider.deliver(userId, 'Test notification', 'Browser push reminders are working.', 'test-notification')
       .catch(() => this.logger.warn('Optional test browser push could not be delivered.'));
+    void this.nativePush?.deliver(userId, { title, body, screen: 'notifications' });
     return { success: true };
   }
 
@@ -132,6 +136,9 @@ export class NotificationDispatcherService {
       await Promise.all([
         this.emailProvider.deliver(userId, category, title, body),
         isReminder && deliveryKey ? this.pushProvider.deliver(userId, title, body, deliveryKey) : undefined,
+        (isReminder || category === 'ALERT' || category === 'NUDGE' || category === 'SUMMARY')
+          ? this.nativePush?.deliver(userId, { title, body, screen: 'notifications' })
+          : undefined,
       ]);
       this.logger.log(`Notification Delivered: ${title} to user ${userId}`);
     }
@@ -233,5 +240,29 @@ export class NotificationDispatcherService {
     ]);
 
     return createPaginatedResponse(data, total, page, limit);
+  }
+
+  async getPreferences(userId: string) {
+    const existing = await this.prisma.notificationPreference.findFirst({ where: { userId } });
+    if (existing) return existing;
+    return this.prisma.notificationPreference.create({ data: { userId } });
+  }
+
+  async updatePreferences(
+    userId: string,
+    patch: Partial<{
+      morningReminder: boolean;
+      eveningReminder: boolean;
+      weeklyReminder: boolean;
+      monthlyReminder: boolean;
+      goalReminder: boolean;
+      deepWorkReminder: boolean;
+    }>,
+  ) {
+    const existing = await this.getPreferences(userId);
+    return this.prisma.notificationPreference.update({
+      where: { id: existing.id },
+      data: patch,
+    });
   }
 }
